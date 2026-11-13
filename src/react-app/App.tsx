@@ -4,6 +4,7 @@ import "./App.css";
 const RESUME_URL =
 	"https://drive.google.com/file/d/14u3hvLuxnV5Dyt1noX-nKdhYHW6W4VrG/view";
 const GITHUB_URL = "https://github.com/nexxucc";
+const SOURCE_URL = "https://github.com/nexxucc/AI-Persona";
 const EMAIL = "vanshatarch@gmail.com";
 const PHONE_DISPLAY = "+91 9108218530";
 const PHONE_LINK = "tel:+919108218530";
@@ -200,6 +201,14 @@ function App() {
 						rel="noreferrer"
 					>
 						GitHub
+					</a>
+					<a
+						className="nav-link"
+						href={SOURCE_URL}
+						target="_blank"
+						rel="noreferrer"
+					>
+						Source code
 					</a>
 					<button
 						className="nav-link nav-button"
