@@ -100,6 +100,9 @@ npx wrangler d1 execute persona-db-dev --remote --env development \
   --file local-data/generated/development-corpus.sql   # dev database
 npx wrangler d1 execute persona-db-prod --remote \
   --file local-data/generated/development-corpus.sql   # production database
+# Each full import writes about 25,000 rows (the full-text index adds rows per
+# chunk). The Workers Free plan allows 100,000 written rows a day per account,
+# so plan on at most three or four imports a day across both databases.
 npm run vector:chunks:export
 npm run vector:embeddings:generate
 npm run vector:upsert:dev
