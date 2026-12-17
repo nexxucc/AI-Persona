@@ -65,17 +65,17 @@ flowchart TD
 
 ## RAG corpus
 
-Indexed from the real resume and **all public GitHub repos** (`nexxucc`), with a curation overlay (`sources/github-repository-overrides.json`) that promotes canonical projects and excludes toy/duplicate repos:
+Indexed from my resume and **all public GitHub repos** (`nexxucc`), with a curation overlay (`sources/github-repository-overrides.json`) that promotes canonical projects and excludes toy/duplicate repos:
 
 | Source type | Chunks |
 | --- | --- |
-| github_manifest | 405 |
-| github_readme | 327 |
-| github_repository | 301 |
-| github_document | 290 |
-| github_commit | 79 |
-| resume | 10 |
-| **Total** | **1,412 chunks → 1,950 vectors** |
+| github_readme | 541 |
+| github_document | 478 |
+| github_manifest | 364 |
+| github_repository | 334 |
+| resume | 198 |
+| github_commit | 105 |
+| **Total** | **2,020 chunks** |
 
 ## Setup
 
@@ -96,6 +96,10 @@ npx wrangler d1 migrations apply persona-db-dev --remote --env development
 npm run ingest:resume:preview
 npm run ingest:github:preview
 npm run ingest:corpus:prepare-sql
+npx wrangler d1 execute persona-db-dev --remote --env development \
+  --file local-data/generated/development-corpus.sql   # dev database
+npx wrangler d1 execute persona-db-prod --remote \
+  --file local-data/generated/development-corpus.sql   # production database
 npm run vector:chunks:export
 npm run vector:embeddings:generate
 npm run vector:upsert:dev

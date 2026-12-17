@@ -22,7 +22,7 @@ const timestamp = createIsoTimestamp();
 const runId = createRunId(timestamp);
 
 const documents = [
-	resumePreview.document,
+	...(resumePreview.documents ?? [resumePreview.document]),
 	...githubPreview.documents,
 ];
 

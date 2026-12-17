@@ -12,11 +12,21 @@ import {
 const inputPath = "local-data/generated/development-chunks.json";
 const outputPath = "local-data/generated/development-embeddings.json";
 
-const apiKey = process.env.GEMINI_API_KEY?.trim();
+// GEMINI_API_KEYS (comma-separated) spreads requests across several keys;
+// GEMINI_API_KEY alone still works.
+const apiKeys = [
+	...new Set(
+		[...(process.env.GEMINI_API_KEYS ?? "").split(","), process.env.GEMINI_API_KEY ?? ""]
+			.map((key) => key.trim())
+			.filter(Boolean),
+	),
+];
 
-if (!apiKey) {
-	throw new Error("GEMINI_API_KEY is required in the current shell.");
+if (apiKeys.length === 0) {
+	throw new Error("GEMINI_API_KEY or GEMINI_API_KEYS is required in the current shell.");
 }
+
+const SAVE_EVERY = 25;
 
 const chunks = JSON.parse(await readFile(inputPath, "utf8"));
 
@@ -24,12 +34,17 @@ if (!Array.isArray(chunks) || chunks.length === 0) {
 	throw new Error("No chunks found. Run npm run vector:chunks:export first.");
 }
 
-const ai = new GoogleGenAI({ apiKey });
+const clients = apiKeys.map((apiKey) => new GoogleGenAI({ apiKey }));
+const coolingUntil = clients.map(() => 0);
+const requestDelayMs = Math.ceil(EMBEDDING_REQUEST_DELAY_MS / clients.length);
+let nextClient = 0;
+let unsavedCount = 0;
 const vectors = await loadExistingVectors();
 const completedVectorIds = new Set(vectors.map((vector) => vector.id));
 
 console.log(`Chunks to embed: ${chunks.length}`);
 console.log(`Existing vectors found: ${vectors.length}`);
+console.log(`Gemini keys in rotation: ${clients.length}`);
 
 for (let index = 0; index < chunks.length; index += EMBEDDING_BATCH_SIZE) {
 	const batch = chunks
@@ -77,14 +92,16 @@ for (let index = 0; index < chunks.length; index += EMBEDDING_BATCH_SIZE) {
 		completedVectorIds.add(chunk.vector_id);
 	}
 
-	await writeEmbeddingFile(vectors);
+	unsavedCount += batch.length;
 
-	console.log(
-		`Embedded ${completedVectorIds.size} of ${chunks.length} chunks.`,
-	);
+	if (unsavedCount >= SAVE_EVERY) {
+		await writeEmbeddingFile(vectors);
+		unsavedCount = 0;
+		console.log(`Embedded ${completedVectorIds.size} of ${chunks.length} chunks.`);
+	}
 
 	if (completedVectorIds.size < chunks.length) {
-		await sleep(EMBEDDING_REQUEST_DELAY_MS);
+		await sleep(requestDelayMs);
 	}
 }
 
@@ -95,8 +112,22 @@ console.log(`Output written to: ${outputPath}`);
 
 async function embedBatchWithRetry(batch) {
 	for (;;) {
+		const now = Date.now();
+		const available = clients
+			.map((_, index) => (nextClient + index) % clients.length)
+			.find((index) => coolingUntil[index] <= now);
+
+		if (available === undefined) {
+			const waitMs = Math.min(...coolingUntil) - now;
+			console.log(`All ${clients.length} keys hit their quota. Waiting ${Math.ceil(waitMs / 1000)} seconds.`);
+			await sleep(waitMs);
+			continue;
+		}
+
+		nextClient = (available + 1) % clients.length;
+
 		try {
-			const response = await ai.models.embedContent({
+			const response = await clients[available].models.embedContent({
 				model: EMBEDDING_MODEL,
 				contents: batch.map((chunk) => ({
 					parts: [{ text: buildEmbeddingText(chunk) }],
@@ -114,10 +145,8 @@ async function embedBatchWithRetry(batch) {
 				throw error;
 			}
 
-			console.log(
-				`Gemini embedding quota reached. Retrying in ${Math.ceil(retryDelayMs / 1000)} seconds.`,
-			);
-			await sleep(retryDelayMs);
+			// Rest this key and move on to the next one.
+			coolingUntil[available] = Date.now() + retryDelayMs;
 		}
 	}
 }
@@ -183,6 +212,15 @@ function getRetryDelayMs(error) {
 
 	if (message.includes('"code":429') || message.includes("RESOURCE_EXHAUSTED")) {
 		return 65000;
+	}
+
+	// Transient server and network failures: rest the key briefly and retry.
+	if (
+		/"code":\s?5\d\d/.test(message) ||
+		/\b(UNAVAILABLE|INTERNAL|DEADLINE_EXCEEDED)\b/.test(message) ||
+		/fetch failed|ECONNRESET|ETIMEDOUT|socket hang up/i.test(message)
+	) {
+		return 15000;
 	}
 
 	return null;
