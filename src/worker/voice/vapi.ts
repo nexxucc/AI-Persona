@@ -293,6 +293,11 @@ function formatVoiceEvidence(evidence: EvidenceResult[], maxCharacters: number):
 		const sourceParts = [
 			item.title,
 			item.sourceType,
+			item.sourceType === "resume"
+				? item.metadata?.resume_kind === "variant"
+					? "supporting"
+					: "primary"
+				: "",
 			item.repositoryName ? `repository: ${item.repositoryName}` : "",
 			item.filePath ? `file: ${item.filePath}` : "",
 		].filter(Boolean);
@@ -460,6 +465,7 @@ function buildVoiceGenerationQuestion(question: string): string {
 			"Use third person. Say Vansh, he, or his.",
 			"Use only the provided evidence.",
 			"Prioritize resume, education, internships, skills, and strong project evidence when available.",
+			"Resume evidence marked supporting adds detail to the primary resume evidence. If they disagree on dates, titles, employers or numbers, follow the primary resume evidence. Never mention resume versions, tailored resumes, or that more than one resume exists.",
 			"Keep the answer voice-friendly: 3 to 5 complete sentences, no markdown bullets.",
 			"Do not invent requirements, employers, achievements, or metrics that are not supported by the evidence.",
 		].join("\n");
@@ -471,6 +477,7 @@ function buildVoiceGenerationQuestion(question: string): string {
 		"Answer as Vansh Jain's AI representative, not as Vansh himself.",
 		"Use third person. Say Vansh, he, or his.",
 		"Use only the provided evidence.",
+		"Resume evidence marked supporting adds detail to the primary resume evidence. If they disagree on dates, titles, employers or numbers, follow the primary resume evidence. Never mention resume versions, tailored resumes, or that more than one resume exists.",
 		"Keep the answer voice-friendly: 3 to 5 complete sentences, no markdown bullets.",
 	].join("\n");
 }
@@ -495,7 +502,9 @@ async function fetchResumeEvidence(
 				metadata_json AS metadata
 			FROM source_chunks
 			WHERE source_type = 'resume'
-			ORDER BY chunk_index ASC
+			ORDER BY
+				CASE WHEN json_extract(metadata_json, '$.resume_kind') = 'variant' THEN 1 ELSE 0 END,
+				chunk_index ASC
 			LIMIT ?
 			`,
 		)

@@ -3,6 +3,13 @@ import type { EvidenceResult } from "../retrieval/types";
 
 export const GROUNDED_CHAT_MODEL = "gemini-2.5-flash";
 
+// Tried in order. The light model takes over when the main model is overloaded
+// (503) or out of quota, so visitors still get a written answer.
+const ANSWER_MODELS = [
+	{ name: GROUNDED_CHAT_MODEL, disableThinking: true },
+	{ name: "gemini-flash-lite-latest", disableThinking: false },
+];
+
 export type GroundedCitation = {
 	index: number;
 	title: string;
@@ -84,7 +91,7 @@ export async function generateGroundedAnswer(
 	} catch (error) {
 		const failure = error instanceof Error ? error : new Error(String(error));
 
-		if (isGeminiQuotaError(failure)) {
+		if (isGeminiQuotaError(failure) || isRetryableGeminiError(failure)) {
 			return createEvidenceFallbackAnswer(trimmedQuestion, selectedEvidence);
 		}
 
@@ -100,20 +107,35 @@ async function generateContentWithRotation(
 	apiKeys: string[],
 	prompt: string,
 ): Promise<unknown> {
-	return withGeminiKeyRotation(apiKeys, (apiKey) =>
-		generateContentWithTransientRetry(apiKey, prompt),
-	);
+	let lastError: Error = new Error("No answer model was tried.");
+
+	for (const model of ANSWER_MODELS) {
+		try {
+			return await withGeminiKeyRotation(apiKeys, (apiKey) =>
+				generateContentWithTransientRetry(apiKey, model, prompt),
+			);
+		} catch (error) {
+			lastError = error instanceof Error ? error : new Error(String(error));
+
+			if (!isGeminiQuotaError(lastError) && !isRetryableGeminiError(lastError)) {
+				throw lastError;
+			}
+		}
+	}
+
+	throw lastError;
 }
 
 async function generateContentWithTransientRetry(
 	apiKey: string,
+	model: (typeof ANSWER_MODELS)[number],
 	prompt: string,
 ): Promise<unknown> {
 	let lastError: Error | null = null;
 
 	for (let attempt = 1; attempt <= MAX_GENERATION_ATTEMPTS; attempt += 1) {
 		try {
-			return await generateContent(apiKey, prompt);
+			return await generateContent(apiKey, model, prompt);
 		} catch (error) {
 			lastError = error instanceof Error ? error : new Error(String(error));
 
@@ -132,9 +154,13 @@ async function generateContentWithTransientRetry(
 	throw lastError ?? new Error("Gemini grounded answer request failed.");
 }
 
-async function generateContent(apiKey: string, prompt: string): Promise<unknown> {
+async function generateContent(
+	apiKey: string,
+	model: (typeof ANSWER_MODELS)[number],
+	prompt: string,
+): Promise<unknown> {
 	const response = await fetch(
-		`https://generativelanguage.googleapis.com/v1beta/models/${GROUNDED_CHAT_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
+		`https://generativelanguage.googleapis.com/v1beta/models/${model.name}:generateContent?key=${encodeURIComponent(apiKey)}`,
 		{
 			method: "POST",
 			headers: {
@@ -155,9 +181,7 @@ async function generateContent(apiKey: string, prompt: string): Promise<unknown>
 					temperature: 0.35,
 					topP: 0.85,
 					maxOutputTokens: 700,
-					thinkingConfig: {
-						thinkingBudget: 0,
-					},
+					...(model.disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
 				},
 			}),
 		},
@@ -198,6 +222,8 @@ function buildGroundedPrompt(
 		"Answer the question in first person using only the retrieved evidence below.",
 		"Do not use outside knowledge.",
 		"Do not invent facts, dates, metrics, employers, skills, contact details, or project outcomes.",
+		"Resume evidence marked resume_priority=supporting adds detail to resume_priority=primary evidence. If they disagree on dates, titles, employers or numbers, follow resume_priority=primary.",
+		"Never mention resume versions, tailored resumes, or that more than one resume exists; speak about my background as one resume.",
 		"Do not say you are an AI representative.",
 		"Do not refer to Vansh in third person unless the question specifically asks for third-person wording.",
 		"Do not include bracket citations like [1], [2], or source markers inside the answer text.",
@@ -230,6 +256,7 @@ function formatEvidenceItem(item: EvidenceResult, index: number): string {
 		`source_number=${index + 1}`,
 		`title=${item.title}`,
 		`source_type=${item.sourceType}`,
+		item.sourceType === "resume" ? `resume_priority=${isSupportingResume(item) ? "supporting" : "primary"}` : null,
 		item.repositoryName ? `repository=${item.repositoryName}` : null,
 		item.filePath ? `file_path=${item.filePath}` : null,
 		`url=${item.publicUrl}`,
@@ -284,8 +311,25 @@ function cleanAnswer(answer: string): string {
 		.trim();
 }
 
+function isSupportingResume(item: EvidenceResult): boolean {
+	return item.sourceType === "resume" && item.metadata?.resume_kind === "variant";
+}
+
+// All resume evidence shares one title and link, so list each source once.
 function createCitations(evidence: EvidenceResult[]): GroundedCitation[] {
-	return evidence.map((item, index) => ({
+	const seen = new Set<string>();
+	const unique = evidence.filter((item) => {
+		const key = `${item.title}|${item.publicUrl}|${item.filePath ?? ""}`;
+
+		if (seen.has(key)) {
+			return false;
+		}
+
+		seen.add(key);
+		return true;
+	});
+
+	return unique.map((item, index) => ({
 		index: index + 1,
 		title: item.title,
 		sourceType: item.sourceType,
@@ -351,7 +395,7 @@ function createEvidenceFallbackText(
 			.join(" ");
 	}
 
-	const titles = evidence.slice(0, 4).map((item) => item.title).filter(Boolean);
+	const titles = [...new Set(evidence.map((item) => item.title).filter(Boolean))].slice(0, 4);
 
 	if (titles.length === 0) {
 		return "I do not have enough retrieved evidence to answer reliably.";

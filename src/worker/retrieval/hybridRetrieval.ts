@@ -83,9 +83,16 @@ export async function retrieveHybridEvidence(
 		semanticResults,
 	);
 
-	const curatedResults = broadProjectQuery
-		? mergedResults.filter((result) => !shouldExcludeForBroadProjectAnswer(result))
-		: mergedResults;
+	// Hidden repositories (forks, toy and empty repos) stay out of every answer
+	// unless the visitor asks about that repository by name.
+	const lowerQuery = normalizedQuery.toLowerCase();
+	const curatedResults = mergedResults.filter(
+		(result) =>
+			!shouldExcludeForBroadProjectAnswer(result) ||
+			(!broadProjectQuery &&
+				Boolean(result.repositoryName) &&
+				lowerQuery.includes((result.repositoryName ?? "").toLowerCase())),
+	);
 
 	const mentionedRepositoryNames = getMentionedRepositoryNames(
 		curatedResults,
@@ -203,9 +210,11 @@ function diversifyProjectEvidence(
 		.filter((result) => isRelevantProjectEvidence(result, query))
 		.sort((left, right) => compareProjectEvidence(left, right, query));
 
+	// The primary resume leads; tailored variants only add detail after it.
 	const resumeResults = results
 		.filter((result) => result.sourceType === "resume")
-		.sort(compareEvidence);
+		.sort(compareEvidence)
+		.sort((left, right) => Number(isResumeVariant(left)) - Number(isResumeVariant(right)));
 
 	// Broad "what projects have you built / your RAG projects" questions are best
 	// answered from the resume: many repos have no README and only a thin
@@ -218,7 +227,8 @@ function diversifyProjectEvidence(
 		// rather than another section that merely shares a generic keyword.
 		const orderedResume = [...resumeResults].sort(
 			(left, right) =>
-				scoreResumeQueryRelevance(right, query) - scoreResumeQueryRelevance(left, query),
+				scoreResumeQueryRelevance(right, query) - scoreResumeQueryRelevance(left, query) ||
+				Number(isResumeVariant(left)) - Number(isResumeVariant(right)),
 		);
 
 		for (const result of orderedResume.slice(0, 3)) {
@@ -354,6 +364,10 @@ const RESUME_RELEVANCE_STOPWORDS = new Set([
 	"made",
 	"most",
 ]);
+
+function isResumeVariant(result: EvidenceResult): boolean {
+	return result.sourceType === "resume" && result.metadata?.resume_kind === "variant";
+}
 
 function scoreResumeQueryRelevance(result: EvidenceResult, query: string): number {
 	const content = result.content.toLowerCase();

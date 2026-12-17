@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 
 const RESUME_URL =
-	"https://drive.google.com/file/d/14u3hvLuxnV5Dyt1noX-nKdhYHW6W4VrG/view";
+	"https://drive.google.com/file/d/1hohX868KATfnP8y42eBjhwBso-bc1iPF/view";
 const GITHUB_URL = "https://github.com/nexxucc";
 const SOURCE_URL = "https://github.com/nexxucc/AI-Persona";
 const EMAIL = "vanshatarch@gmail.com";
@@ -36,6 +36,7 @@ type ChatResponse = {
 	supported: boolean;
 	model: string;
 	citations: Citation[];
+	suggestions?: string[];
 	evidence: Evidence[];
 };
 
@@ -45,37 +46,41 @@ type ChatMessage = {
 	response?: ChatResponse;
 };
 
-const defaultSuggestions = [
-	"What kind of AI projects have you worked on?",
-	"Can you walk me through your recent projects?",
+// Shown before the first question.
+const starterSuggestions = [
+	"What did you build at NoQuant Labs?",
+	"How does BargeSense tell a backchannel from an interruption?",
+	"Which project best shows your AI engineering skills?",
 ];
 
-const suggestionGroups = {
-	ai: [
-		"Which AI project are you most confident explaining?",
-		"What did you build in your RAG projects?",
-	],
-	internship: [
-		"What did you work on during your internships?",
-		"What impact did your internship work have?",
-	],
-	frontend: [
-		"What have you built with React?",
-		"What frontend projects should I look at first?",
-	],
-	backend: [
-		"What backend systems have you worked on?",
-		"How have you used databases in your projects?",
-	],
-	github: [
-		"Which GitHub repositories best represent your work?",
-		"What project would you recommend I review first?",
-	],
-	skills: [
-		"What are your strongest technical skills?",
-		"What tools and frameworks do you work with?",
-	],
-} satisfies Record<string, string[]>;
+// Questions the assistant can answer well. While the visitor types, these and
+// every suggestion seen so far are ranked against what they are writing.
+const suggestionCatalog = [
+	"What did you build at NoQuant Labs?",
+	"How did you run 60+ strategy backtests on Kubernetes?",
+	"What did you fix in Fluno's LangGraph workflows?",
+	"What did you build during your Integra internship?",
+	"How does BargeSense tell a backchannel from an interruption?",
+	"How did you benchmark BargeSense against Silero VAD?",
+	"How does Tacit turn spoken explanations into knowledge?",
+	"How did you test Tacit with 837 pytest tests?",
+	"How does Pramaan decide UPI disputes?",
+	"How does Pramaan guard against prompt injection?",
+	"How does your illiquid bond valuation engine work?",
+	"How does Vero check facts across PDFs?",
+	"How does this AI Persona answer and book interviews?",
+	"Which project best shows your AI engineering skills?",
+	"What are your strongest technical skills?",
+	"Which cloud certifications do you hold?",
+	"What did you win at the Paytm Ideathon?",
+	"What have you contributed to open source?",
+	"Where are you studying, and when do you graduate?",
+	"Can I book an interview with you?",
+];
+
+const SUGGESTION_STOPWORDS = new Set([
+	"the", "and", "you", "your", "what", "how", "did", "does", "can", "about", "with", "for", "are", "tell", "have", "which", "who", "why", "when", "where", "this", "that", "from", "any",
+]);
 
 function App() {
 	const [conversationId] = useState(() => getOrCreateConversationId());
@@ -83,10 +88,11 @@ function App() {
 	const [input, setInput] = useState("");
 	const [isLoading, setIsLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [suggestions, setSuggestions] = useState(defaultSuggestions);
+	const [suggestions, setSuggestions] = useState(() => getLatestSuggestions(loadStoredMessages()));
 	const [isContactOpen, setIsContactOpen] = useState(false);
 	const [isDarkMode, setIsDarkMode] = useState(() => {
-		return window.localStorage.getItem("theme") === "dark";
+		// Dark by default; light only if the visitor chose it before.
+		return window.localStorage.getItem("theme") !== "light";
 	});
 	const [showInitials, setShowInitials] = useState(false);
 	const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -103,6 +109,22 @@ function App() {
 		sessionStorage.setItem(MESSAGES_STORAGE_KEY, JSON.stringify(messages));
 	}, [messages]);
 
+	// Re-rank suggestions live as the visitor types.
+	const visibleSuggestions = useMemo(() => {
+		const askedQuestions = new Set(
+			messages.filter((message) => message.role === "user").map((message) => normaliseQuestion(message.content)),
+		);
+		const pool = [
+			...suggestions,
+			...messages.flatMap((message) => message.response?.suggestions ?? []),
+			...suggestionCatalog,
+		];
+
+		return rankSuggestions(input, pool, suggestions).filter(
+			(question) => !askedQuestions.has(normaliseQuestion(question)),
+		);
+	}, [input, messages, suggestions]);
+
 	const themeLabel = useMemo(
 		() => (isDarkMode ? "Switch to light mode" : "Switch to dark mode"),
 		[isDarkMode],
@@ -118,7 +140,11 @@ function App() {
 		setInput("");
 		setError(null);
 		setIsLoading(true);
-		setSuggestions(getSuggestionsForQuestion(trimmedQuestion));
+
+		const recentQuestions = messages
+			.filter((message) => message.role === "user")
+			.map((message) => message.content)
+			.slice(-4);
 
 		setMessages((currentMessages) => [
 			...currentMessages,
@@ -137,6 +163,7 @@ function App() {
 				body: JSON.stringify({
 					message: trimmedQuestion,
 					conversationId,
+					recentQuestions,
 				}),
 			});
 
@@ -146,6 +173,10 @@ function App() {
 			}
 
 			const payload = (await response.json()) as ChatResponse;
+
+			if (payload.suggestions && payload.suggestions.length > 0) {
+				setSuggestions(payload.suggestions);
+			}
 
 			setMessages((currentMessages) => [
 				...currentMessages,
@@ -300,7 +331,7 @@ function App() {
 
 				<form className="composer" onSubmit={handleSubmit}>
 					<div className="suggestion-row">
-						{suggestions.map((question) => (
+						{visibleSuggestions.map((question) => (
 							<button
 								type="button"
 								key={question}
@@ -412,38 +443,45 @@ function isChatMessage(value: unknown): value is ChatMessage {
 	);
 }
 
-function getSuggestionsForQuestion(question: string): string[] {
-	const normalizedQuestion = question.toLowerCase();
+function getLatestSuggestions(messages: ChatMessage[]): string[] {
+	for (let index = messages.length - 1; index >= 0; index -= 1) {
+		const stored = messages[index].response?.suggestions;
 
-	if (containsAny(normalizedQuestion, ["langgraph", "agent", "ai", "rag", "llm", "machine learning"]) ) {
-		return suggestionGroups.ai;
+		if (stored && stored.length > 0) {
+			return stored;
+		}
 	}
 
-	if (containsAny(normalizedQuestion, ["github", "repo", "repository", "project", "built"]) ) {
-		return suggestionGroups.github;
-	}
-
-	if (containsAny(normalizedQuestion, ["react", "frontend", "firebase", "mobile"]) ) {
-		return suggestionGroups.frontend;
-	}
-
-	if (containsAny(normalizedQuestion, ["backend", "database", "api", "server"]) ) {
-		return suggestionGroups.backend;
-	}
-
-	if (containsAny(normalizedQuestion, ["intern", "internship", "experience", "work"]) ) {
-		return suggestionGroups.internship;
-	}
-
-	if (containsAny(normalizedQuestion, ["skill", "stack", "tools", "framework"]) ) {
-		return suggestionGroups.skills;
-	}
-
-	return defaultSuggestions;
+	return starterSuggestions;
 }
 
-function containsAny(value: string, keywords: string[]): boolean {
-	return keywords.some((keyword) => value.includes(keyword));
+function normaliseQuestion(value: string): string {
+	return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function rankSuggestions(input: string, pool: string[], fallback: string[]): string[] {
+	const terms = normaliseQuestion(input)
+		.split(" ")
+		.filter((term) => term.length >= 2 && !SUGGESTION_STOPWORDS.has(term));
+
+	if (terms.length === 0) {
+		return fallback.slice(0, 3);
+	}
+
+	const unique = [...new Map(pool.map((question) => [normaliseQuestion(question), question])).values()];
+	const scored = unique
+		.map((question) => {
+			const words = normaliseQuestion(question).split(" ");
+			const score = terms.reduce(
+				(total, term) => total + (words.some((word) => word.startsWith(term)) ? 1 : 0),
+				0,
+			);
+			return { question, score };
+		})
+		.filter((item) => item.score > 0)
+		.sort((left, right) => right.score - left.score);
+
+	return scored.length > 0 ? scored.slice(0, 3).map((item) => item.question) : fallback.slice(0, 3);
 }
 
 function TypingIndicator() {

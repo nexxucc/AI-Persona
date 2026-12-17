@@ -75,14 +75,28 @@ export async function searchExactEvidence(
 	}));
 }
 
-function buildFtsQuery(query: string): string {
-	const quotedTerms = query
-		.split(/\s+/)
-		.map((term) => term.replace(/"/g, "").trim())
-		.filter(Boolean)
-		.map((term) => `"${term}"`);
+// Words that appear almost everywhere; matching on them ranks long, unrelated
+// documents above the chunk that actually answers the question.
+const FTS_STOPWORDS = new Set([
+	"a", "about", "all", "am", "an", "and", "any", "are", "as", "at", "be", "been", "but", "by", "can", "could",
+	"did", "do", "does", "for", "from", "give", "had", "has", "have", "he", "her", "his", "how", "i", "if", "in",
+	"into", "is", "it", "its", "me", "more", "most", "my", "of", "on", "or", "our", "please", "she", "so", "some",
+	"tell", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this", "those", "to", "us",
+	"was", "we", "were", "what", "when", "where", "which", "who", "why", "will", "with", "would", "you", "your",
+	"yours", "vansh", "jain",
+]);
 
-	return quotedTerms.length > 0 ? quotedTerms.join(" OR ") : `"${query}"`;
+function buildFtsQuery(query: string): string {
+	const terms = query
+		.toLowerCase()
+		.split(/\s+/)
+		.map((term) => term.replace(/^[^a-z0-9#+]+|[^a-z0-9#+]+$/g, "").replace(/"/g, ""))
+		.filter((term) => term.length > 0);
+	const meaningful = terms.filter((term) => !FTS_STOPWORDS.has(term));
+	const selected = meaningful.length > 0 ? meaningful : terms;
+	const quotedTerms = [...new Set(selected)].map((term) => `"${term}"`);
+
+	return quotedTerms.length > 0 ? quotedTerms.join(" OR ") : `"${query.replace(/"/g, "")}"`;
 }
 
 function clampLimit(limit: number | undefined): number {

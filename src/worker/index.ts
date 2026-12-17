@@ -3,6 +3,7 @@ import { getGeminiApiKeys } from "./ai/geminiKeys";
 import { getAvailability, bookCalendarEvent } from "./calendar/googleCalendar";
 import { handleCalendarChatMessage } from "./chat/calendarIntent";
 import { generateGroundedAnswer } from "./chat/groundedAnswer";
+import { generateFollowUpSuggestions } from "./chat/suggestions";
 import { retrieveHybridEvidence } from "./retrieval/hybridRetrieval";
 import { handleVapiToolCalls, isAuthorizedVapiRequest } from "./voice/vapi";
 import type { HealthResponse } from "../shared/types/health";
@@ -87,8 +88,17 @@ app.post("/api/vapi/tools", async (c) => {
 });
 
 app.post("/api/chat", async (c) => {
-	const body = await c.req.json<{ message?: string; conversationId?: string }>().catch(() => null);
+	const body = await c.req
+		.json<{ message?: string; conversationId?: string; recentQuestions?: unknown }>()
+		.catch(() => null);
 	const message = body?.message?.trim();
+	const recentQuestions = Array.isArray(body?.recentQuestions)
+		? body.recentQuestions
+				.filter((item): item is string => typeof item === "string")
+				.map((item) => item.trim().slice(0, 200))
+				.filter(Boolean)
+				.slice(-4)
+		: [];
 
 	if (!message) {
 		return c.json({ error: "A non-empty message is required." }, 400);
@@ -116,17 +126,18 @@ app.post("/api/chat", async (c) => {
 		},
 	);
 
-	const groundedAnswer = await generateGroundedAnswer(
-		geminiApiKeys,
-		message,
-		evidence,
-	);
+	// Follow-up suggestions are generated alongside the answer, so they add no wait.
+	const [groundedAnswer, suggestions] = await Promise.all([
+		generateGroundedAnswer(geminiApiKeys, message, evidence),
+		generateFollowUpSuggestions(geminiApiKeys, message, recentQuestions, evidence),
+	]);
 
 	return c.json({
 		answer: groundedAnswer.answer,
 		supported: groundedAnswer.supported,
 		model: groundedAnswer.model,
 		citations: groundedAnswer.citations,
+		suggestions,
 		evidence,
 	});
 });
