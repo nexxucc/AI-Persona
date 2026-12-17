@@ -209,6 +209,78 @@
       "priority": "exclude_from_general_answers",
       "canonical_repository": null,
       "notes": ""
+    },
+    "bargesense": {
+      "status": "canonical",
+      "priority": "high",
+      "canonical_repository": null,
+      "notes": ""
+    },
+    "yubi-challenge-illiquid-bonds": {
+      "status": "canonical",
+      "priority": "high",
+      "canonical_repository": null,
+      "notes": ""
+    },
+    "Tacit": {
+      "status": "canonical",
+      "priority": "high",
+      "canonical_repository": null,
+      "notes": ""
+    },
+    "Pramaan": {
+      "status": "canonical",
+      "priority": "high",
+      "canonical_repository": null,
+      "notes": ""
+    },
+    "Vero": {
+      "status": "canonical",
+      "priority": "high",
+      "canonical_repository": null,
+      "notes": ""
+    },
+    "krino-ai": {
+      "status": "canonical",
+      "priority": "medium",
+      "canonical_repository": null,
+      "notes": ""
+    },
+    "raahi": {
+      "status": "canonical",
+      "priority": "medium",
+      "canonical_repository": null,
+      "notes": ""
+    },
+    "Compliance-compiler": {
+      "status": "canonical",
+      "priority": "medium",
+      "canonical_repository": null,
+      "notes": ""
+    },
+    "Othello": {
+      "status": "canonical",
+      "priority": "medium",
+      "canonical_repository": null,
+      "notes": ""
+    },
+    "mandi-rows": {
+      "status": "duplicate",
+      "priority": "low",
+      "canonical_repository": "agam1000/mandi-rows",
+      "notes": "Fork of agam1000/mandi-rows, not an original project."
+    },
+    "langchain": {
+      "status": "exclude_from_general_answers",
+      "priority": "exclude_from_general_answers",
+      "canonical_repository": null,
+      "notes": "Unmodified fork of the LangChain project. Not Vansh's work."
+    },
+    "project-1": {
+      "status": "exclude_from_general_answers",
+      "priority": "exclude_from_general_answers",
+      "canonical_repository": null,
+      "notes": "Empty repository."
     }
   }
 }
