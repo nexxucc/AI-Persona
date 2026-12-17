@@ -1,4 +1,4 @@
-import { searchExactEvidence } from "./exactSearch";
+import { FTS_SYNONYMS, searchExactEvidence } from "./exactSearch";
 import { searchSemanticEvidence } from "./semanticSearch";
 import type { EvidenceResult } from "./types";
 
@@ -6,6 +6,13 @@ export type HybridRetrievalOptions = {
 	exactLimit?: number;
 	semanticLimit?: number;
 	finalLimit?: number;
+	/** Keyword search only; skips the embedding call (about half a second). */
+	keywordOnly?: boolean;
+	/**
+	 * Repositories the question already names. Their material is fetched at the
+	 * same time as the search instead of after it, saving a database round trip.
+	 */
+	repositoryHints?: string[];
 };
 
 const DEFAULT_EXACT_LIMIT = 8;
@@ -53,16 +60,24 @@ export async function retrieveHybridEvidence(
 	const projectQuery = isProjectOrRepositoryQuery(normalizedQuery);
 	const broadProjectQuery = projectQuery && isBroadProjectQuery(normalizedQuery);
 	const finalLimit = clampFinalLimit(options.finalLimit);
+	const hintedRepositories = new Set(options.repositoryHints ?? []);
+	const prefetchedRepositoryEvidence =
+		hintedRepositories.size > 0
+			? searchMentionedRepositoryEvidence(db, hintedRepositories).catch(() => null)
+			: Promise.resolve(null);
 
-	const [exactSearchResult, semanticSearchResult, curatedProjectResult] =
+	const [exactSearchResult, semanticSearchResult, curatedProjectResult, primaryResumeResult] =
 		await Promise.allSettled([
 			searchExactEvidence(db, normalizedQuery, {
 				limit: options.exactLimit ?? (projectQuery ? 12 : DEFAULT_EXACT_LIMIT),
 			}),
-			searchSemanticEvidence(db, vectorize, geminiApiKeys, normalizedQuery, {
-				limit: options.semanticLimit ?? (projectQuery ? 14 : DEFAULT_SEMANTIC_LIMIT),
-			}),
+			options.keywordOnly
+				? Promise.resolve([])
+				: searchSemanticEvidence(db, vectorize, geminiApiKeys, normalizedQuery, {
+						limit: options.semanticLimit ?? (projectQuery ? 14 : DEFAULT_SEMANTIC_LIMIT),
+					}),
 			broadProjectQuery ? searchCuratedProjectSeeds(db) : Promise.resolve([]),
+			searchExactEvidence(db, normalizedQuery, { limit: 4, primaryResumeOnly: true }),
 		]);
 
 	const exactResults =
@@ -78,8 +93,11 @@ export async function retrieveHybridEvidence(
 		throw semanticSearchResult.reason;
 	}
 
+	const primaryResumeResults =
+		primaryResumeResult.status === "fulfilled" ? primaryResumeResult.value : [];
+
 	const mergedResults = mergeEvidenceResults(
-		[...curatedProjectResults, ...exactResults],
+		[...curatedProjectResults, ...primaryResumeResults, ...exactResults],
 		semanticResults,
 	);
 
@@ -88,10 +106,10 @@ export async function retrieveHybridEvidence(
 	const lowerQuery = normalizedQuery.toLowerCase();
 	const curatedResults = mergedResults.filter(
 		(result) =>
-			!shouldExcludeForBroadProjectAnswer(result) ||
+			(!shouldExcludeForBroadProjectAnswer(result) ||
 			(!broadProjectQuery &&
 				Boolean(result.repositoryName) &&
-				lowerQuery.includes((result.repositoryName ?? "").toLowerCase())),
+				lowerQuery.includes((result.repositoryName ?? "").toLowerCase()))),
 	);
 
 	const mentionedRepositoryNames = getMentionedRepositoryNames(
@@ -112,13 +130,24 @@ export async function retrieveHybridEvidence(
 			? await searchRepositoryCommitEvidence(db, mentionedRepositoryNames)
 			: [];
 
+	const sameRepositories = (left: Set<string>, right: Set<string>) => {
+		const lower = (set: Set<string>) => [...set].map((name) => name.toLowerCase()).sort().join("|");
+		return lower(left) === lower(right);
+	};
+	const prefetched = await prefetchedRepositoryEvidence;
 	const repositoryExpansionResults =
-		mentionedRepositoryNames.size > 0
-			? await searchMentionedRepositoryEvidence(db, mentionedRepositoryNames)
-			: [];
+		mentionedRepositoryNames.size === 0
+			? []
+			: prefetched && sameRepositories(mentionedRepositoryNames, hintedRepositories)
+				? prefetched
+				: await searchMentionedRepositoryEvidence(db, mentionedRepositoryNames);
+
+	// Naming a repository makes this a project question, even without words
+	// like "project" ("how did you test AI Persona?").
+	const repositoryQuestion = projectQuery || mentionedRepositoryNames.size > 0;
 
 	const scopedBaseResults =
-		projectQuery && mentionedRepositoryNames.size > 0
+		repositoryQuestion && mentionedRepositoryNames.size > 0
 			? curatedResults.filter(
 					(result) =>
 						result.sourceType === "resume" ||
@@ -132,13 +161,13 @@ export async function retrieveHybridEvidence(
 			? [...repositoryExpansionResults, ...scopedBaseResults]
 			: scopedBaseResults;
 
-	const rankedResults = projectQuery
+	const rankedResults = repositoryQuestion
 		? diversifyProjectEvidence(scopedResults, normalizedQuery, broadGeneralQuery)
 		: scopedResults;
 
 	const dedupedResults = dedupeEvidenceForDisplay(
 		rankedResults,
-		projectQuery,
+		repositoryQuestion,
 		broadGeneralQuery,
 		normalizedQuery,
 	);
@@ -261,7 +290,9 @@ function diversifyProjectEvidence(
 		}
 	}
 
-	for (const result of results) {
+	// Fill the rest by relevance, so a README section that answers the question
+	// comes before generic summaries of the same repository.
+	for (const result of [...githubResults, ...results]) {
 		if (result.sourceType === "resume" && selected.length < 8) {
 			continue;
 		}
@@ -393,6 +424,7 @@ function extractMeaningfulTerms(query: string): string[] {
 	return query
 		.split(/[^a-z0-9]+/i)
 		.map((term) => term.trim().toLowerCase())
+		.flatMap((term) => FTS_SYNONYMS.get(term) ?? [term])
 		.filter((term) => term.length >= 4)
 		.filter(
 			(term) =>
@@ -1056,6 +1088,8 @@ function getMentionedRepositoryNames(
 	return mentionedRepositoryNames;
 }
 
+const TEST_FILE_PATTERN = /\.test\.|(^|\/)(tests?|fixtures?|__tests__)\//;
+
 function dedupeEvidenceForDisplay(
 	results: EvidenceResult[],
 	projectQuery: boolean,
@@ -1064,9 +1098,11 @@ function dedupeEvidenceForDisplay(
 ): EvidenceResult[] {
 	const selected: EvidenceResult[] = [];
 	const seenChunks = new Set<string>();
-	const seenDocuments = new Set<string>();
+	const documentCounts = new Map<string, number>();
 	const repositoryCounts = new Map<string, number>();
-	const resumeLimit = broadQuery ? 4 : 2;
+	// Questions about work history need every role, and each role is its own chunk.
+	const experienceQuery = /\b(intern|internships?|experience|worked|work history|jobs?|roles?|employers?|career)\b/i.test(query);
+	const resumeLimit = experienceQuery ? 5 : broadQuery ? 4 : 2;
 	let resumeCount = 0;
 
 	// Resume evidence keeps its place in the ranking, but those places go to
@@ -1080,11 +1116,17 @@ function dedupeEvidenceForDisplay(
 	);
 
 	for (const result of ordered) {
-		if (seenChunks.has(result.chunkId)) {
+		// Test files hold made-up sample data, never facts about Vansh.
+		if (seenChunks.has(result.chunkId) || TEST_FILE_PATTERN.test(result.filePath ?? "")) {
 			continue;
 		}
 
-		if (seenDocuments.has(result.documentId)) {
+		// At most two chunks per document (a README's overview and the section
+		// that answers the question), except the resume, where each role,
+		// project and section is its own chunk of the same document.
+		const documentCount = documentCounts.get(result.documentId) ?? 0;
+
+		if (result.sourceType !== "resume" && documentCount >= 2) {
 			continue;
 		}
 
@@ -1108,7 +1150,7 @@ function dedupeEvidenceForDisplay(
 		}
 
 		seenChunks.add(result.chunkId);
-		seenDocuments.add(result.documentId);
+		documentCounts.set(result.documentId, documentCount + 1);
 		selected.push(result);
 	}
 

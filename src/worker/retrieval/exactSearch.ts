@@ -2,6 +2,8 @@ import type { EvidenceResult } from "./types";
 
 export type ExactSearchOptions = {
 	limit?: number;
+	/** Search only the primary resume, so its sections are not crowded out by near-copies. */
+	primaryResumeOnly?: boolean;
 };
 
 const DEFAULT_LIMIT = 8;
@@ -40,6 +42,11 @@ export async function searchExactEvidence(
 			JOIN source_chunks
 				ON source_chunks_fts.rowid = source_chunks.rowid
 			WHERE source_chunks_fts MATCH ?
+				${
+					options.primaryResumeOnly
+						? "AND source_chunks.source_type = 'resume' AND json_extract(source_chunks.metadata_json, '$.resume_kind') = 'primary'"
+						: ""
+				}
 			ORDER BY score
 			LIMIT ?;
 			`,
@@ -86,6 +93,15 @@ const FTS_STOPWORDS = new Set([
 	"yours", "vansh", "jain",
 ]);
 
+// Keyword search only matches exact words, so a few common question words are
+// widened to the words the sources use ("test" finds an "Evaluation" section).
+const TESTING_WORDS = ["test", "tests", "tested", "testing", "evaluation", "evaluate", "evaluated", "eval", "metrics", "benchmark"];
+const DEPLOYMENT_WORDS = ["deploy", "deployed", "deployment", "hosted", "production"];
+export const FTS_SYNONYMS = new Map<string, string[]>([
+	...TESTING_WORDS.map((word) => [word, TESTING_WORDS] as [string, string[]]),
+	...DEPLOYMENT_WORDS.map((word) => [word, DEPLOYMENT_WORDS] as [string, string[]]),
+]);
+
 function buildFtsQuery(query: string): string {
 	const terms = query
 		.toLowerCase()
@@ -93,7 +109,7 @@ function buildFtsQuery(query: string): string {
 		.map((term) => term.replace(/^[^a-z0-9#+]+|[^a-z0-9#+]+$/g, "").replace(/"/g, ""))
 		.filter((term) => term.length > 0);
 	const meaningful = terms.filter((term) => !FTS_STOPWORDS.has(term));
-	const selected = meaningful.length > 0 ? meaningful : terms;
+	const selected = (meaningful.length > 0 ? meaningful : terms).flatMap((term) => FTS_SYNONYMS.get(term) ?? [term]);
 	const quotedTerms = [...new Set(selected)].map((term) => `"${term}"`);
 
 	return quotedTerms.length > 0 ? quotedTerms.join(" OR ") : `"${query.replace(/"/g, "")}"`;

@@ -1,12 +1,11 @@
-import { raceModels } from "../ai/raceModels";
+import { withGeminiKeyRotation } from "../ai/geminiKeys";
+import { generateJson } from "../ai/workersAi";
 import type { EvidenceResult } from "../retrieval/types";
 import type { ConversationState } from "./conversationState";
 import { topTopics } from "./conversationState";
-import { GROUNDED_CHAT_MODEL } from "./groundedAnswer";
 import { TOPICS, getTopic, type Topic } from "./topics";
 
-// Both models are asked at once and the first valid reply wins.
-const SUGGESTION_MODELS = ["gemini-flash-lite-latest", GROUNDED_CHAT_MODEL];
+const GEMINI_SUGGESTION_MODEL = "gemini-flash-lite-latest";
 const MAX_EVIDENCE_ITEMS = 6;
 const MAX_EVIDENCE_CHARS = 300;
 const MAX_SUGGESTION_CHARS = 90;
@@ -20,8 +19,9 @@ export const STARTER_SUGGESTIONS = [
 ];
 
 // Wording that would expose how the assistant works internally.
-// Yes/no questions get one-word answers and stall the conversation.
-const YES_NO_PATTERN = /^(did|do|does|is|are|was|were|have|has|had|can|could|would|will|should)\b/i;
+// Only open questions: yes/no questions and statements with a question mark
+// ("You used X?") stall the conversation.
+const OPEN_QUESTION_PATTERN = /^(how|what|which|why|where|when|who|walk me|tell me|describe)\b/i;
 
 const FORBIDDEN_PATTERN =
 	/\b(resume (versions?|variants?)|tailored resumes?|retrieved|indexed|chunks?|corpus)\b/i;
@@ -48,19 +48,16 @@ export type SuggestionResult = {
  * The same call rewrites the one-line summary of the visitor's intent.
  */
 export async function generateFollowUpSuggestions(
+	ai: Ai,
 	apiKeys: string[],
 	input: SuggestionInput,
 ): Promise<SuggestionResult> {
 	const exploreCandidates = pickExploreCandidates(input.state, input.currentTopics);
 	const fallback = buildFallbackSuggestions(input, exploreCandidates);
 
-	if (apiKeys.length === 0) {
-		return { suggestions: fallback.slice(0, 3), intent: null };
-	}
-
 	try {
 		const prompt = buildSuggestionPrompt(input, exploreCandidates);
-		const generated = await withTimeout(requestWithModelFallback(apiKeys, prompt), SUGGESTION_TIMEOUT_MS);
+		const generated = await withTimeout(requestPlan(ai, apiKeys, prompt), SUGGESTION_TIMEOUT_MS);
 		const cleaned = cleanSuggestions(
 			[generated.deeper, generated.bridge, generated.explore],
 			input.state.askedQuestions,
@@ -120,7 +117,7 @@ function buildSuggestionPrompt(input: SuggestionInput, exploreCandidates: Topic[
 			: "- bridge: a question on a closely related project or skill from the facts on the current topic.",
 		"- explore: a question about ONE of the unexplored areas listed below, chosen to fit what the visitor is looking for.",
 		"- intent: one sentence (under 25 words) describing what the visitor seems to be evaluating, updated from the previous summary with the latest question. Describe their interest; do not invent employers or roles.",
-		"Rules for the three questions: address Vansh as \"you\"; name a specific project, employer, tool, metric or skill; must be answerable from the facts or area summaries given, never combining two projects or implying work they do not state; open questions only, never yes/no questions such as 'Did you also use X?'; under 12 words; natural and polished; end with a question mark; never repeat a question already asked; never mention resume versions, documents, sources, search or how the assistant works.",
+		"Rules for the three questions: address Vansh as \"you\"; name a specific project, employer, tool, metric or skill; must be answerable from the facts or area summaries given, never combining two projects or implying work they do not state; start with How, What, Which or Why, never yes/no questions such as 'Did you also use X?'; shaped like 'How did you <do something specific> in <project or role>?' using names from the facts; the three questions must cover different subjects; under 12 words; natural and polished; end with a question mark; never repeat a question already asked; never mention resume versions, documents, sources, search or how the assistant works.",
 		"",
 		`Previous intent summary: ${input.state.intent || "none yet"}`,
 		`Questions asked so far: ${input.state.askedQuestions.join(" | ") || "none"}`,
@@ -144,8 +141,28 @@ type SuggestionPlan = {
 	intent?: unknown;
 };
 
-async function requestWithModelFallback(apiKeys: string[], prompt: string): Promise<SuggestionPlan> {
-	return raceModels(apiKeys, SUGGESTION_MODELS, (apiKey, model) => requestSuggestions(apiKey, model, prompt));
+const PLAN_SCHEMA = {
+	type: "object",
+	properties: {
+		deeper: { type: "string" },
+		bridge: { type: "string" },
+		explore: { type: "string" },
+		intent: { type: "string" },
+	},
+	required: ["deeper", "bridge", "explore", "intent"],
+};
+
+/** Workers AI and Gemini are asked at once; the first valid reply wins. */
+async function requestPlan(ai: Ai, apiKeys: string[], prompt: string): Promise<SuggestionPlan> {
+	const attempts: Promise<SuggestionPlan>[] = [generateJson<SuggestionPlan>(ai, prompt, PLAN_SCHEMA, 300)];
+
+	if (apiKeys.length > 0) {
+		attempts.push(
+			withGeminiKeyRotation(apiKeys, (apiKey) => requestSuggestions(apiKey, GEMINI_SUGGESTION_MODEL, prompt)),
+		);
+	}
+
+	return Promise.any(attempts);
 }
 
 async function requestSuggestions(apiKey: string, model: string, prompt: string): Promise<SuggestionPlan> {
@@ -238,7 +255,7 @@ function cleanSuggestions(raw: unknown[], asked: string[]): string[] {
 		if (
 			suggestion.length > MAX_SUGGESTION_CHARS ||
 			FORBIDDEN_PATTERN.test(suggestion) ||
-			YES_NO_PATTERN.test(suggestion) ||
+			!OPEN_QUESTION_PATTERN.test(suggestion) ||
 			askedKeys.has(key) ||
 			result.some((existing) => normalise(existing) === key)
 		) {

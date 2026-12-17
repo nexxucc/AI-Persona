@@ -1,4 +1,5 @@
 import { isGeminiQuotaError, withGeminiKeyRotation } from "../ai/geminiKeys";
+import { FAST_MODEL, streamText } from "../ai/workersAi";
 import type { EvidenceResult } from "../retrieval/types";
 
 export const GROUNDED_CHAT_MODEL = "gemini-2.5-flash";
@@ -38,16 +39,77 @@ type GeminiPayload = {
 };
 
 const MAX_EVIDENCE_ITEMS = 8;
-const MAX_EVIDENCE_CHARS = 950;
+const MAX_ANSWER_TOKENS = 600;
+const MAX_EVIDENCE_CHARS = 750;
 const MAX_GENERATION_ATTEMPTS = 2;
 const BASE_RETRY_DELAY_MS = 2500;
 // A hung request moves on to the next model instead of stalling the visitor.
 const ANSWER_REQUEST_TIMEOUT_MS = 15000;
 
+/**
+ * Stream the answer from Workers AI, passing each piece to `onText`. If the
+ * fast model fails before writing anything, Gemini answers instead and its
+ * whole answer is passed on at once.
+ */
+export async function streamGroundedAnswer(
+	ai: Ai,
+	apiKeys: string[],
+	question: string,
+	evidence: EvidenceResult[],
+	earlierQuestions: string[],
+	onText: (text: string) => void,
+): Promise<GroundedAnswer> {
+	const selectedEvidence = evidence.slice(0, MAX_EVIDENCE_ITEMS);
+
+	if (selectedEvidence.length === 0) {
+		const unsupported = createUnsupportedAnswer();
+		onText(unsupported.answer);
+		return unsupported;
+	}
+
+	let streamed = false;
+
+	try {
+		const text = await streamText(
+			ai,
+			buildGroundedPrompt(question, selectedEvidence, false, earlierQuestions),
+			MAX_ANSWER_TOKENS,
+			(piece) => {
+				streamed = true;
+				onText(piece);
+			},
+		);
+		const answer = cleanAnswer(text);
+
+		if (answer) {
+			return {
+				answer,
+				supported: !answer.toLowerCase().includes("not enough information"),
+				citations: createCitations(selectedEvidence),
+				model: FAST_MODEL,
+			};
+		}
+	} catch (error) {
+		console.warn(
+			"Fast answer model failed:",
+			(error instanceof Error ? error.message : String(error)).slice(0, 200),
+		);
+
+		if (streamed) {
+			throw error;
+		}
+	}
+
+	const fallback = await generateGroundedAnswer(apiKeys, question, selectedEvidence, earlierQuestions);
+	onText(fallback.answer);
+	return fallback;
+}
+
 export async function generateGroundedAnswer(
 	apiKeys: string[],
 	question: string,
 	evidence: EvidenceResult[],
+	earlierQuestions: string[] = [],
 ): Promise<GroundedAnswer> {
 	const trimmedQuestion = question.trim();
 
@@ -64,7 +126,7 @@ export async function generateGroundedAnswer(
 	try {
 		let payload = (await generateContentWithRotation(
 			apiKeys,
-			buildGroundedPrompt(trimmedQuestion, selectedEvidence),
+			buildGroundedPrompt(trimmedQuestion, selectedEvidence, false, earlierQuestions),
 		)) as GeminiPayload;
 
 		let answer = cleanAnswer(extractAnswer(payload));
@@ -73,7 +135,7 @@ export async function generateGroundedAnswer(
 		if (finishReason !== "STOP" || isIncompleteAnswer(answer)) {
 			payload = (await generateContentWithRotation(
 				apiKeys,
-				buildGroundedPrompt(trimmedQuestion, selectedEvidence, true),
+				buildGroundedPrompt(trimmedQuestion, selectedEvidence, true, earlierQuestions),
 			)) as GeminiPayload;
 
 			answer = cleanAnswer(extractAnswer(payload));
@@ -223,6 +285,7 @@ function buildGroundedPrompt(
 	question: string,
 	evidence: EvidenceResult[],
 	retryForCompletion = false,
+	earlierQuestions: string[] = [],
 ): string {
 	return [
 		"You are answering as Vansh Jain in first person for interview and recruiter conversations.",
@@ -235,6 +298,7 @@ function buildGroundedPrompt(
 		"Do not say you are an AI representative.",
 		"Do not refer to Vansh in third person unless the question specifically asks for third-person wording.",
 		"Do not include bracket citations like [1], [2], or source markers inside the answer text.",
+		"Do not mention file names, file paths, READMEs or documents; describe the work itself.",
 		"Do not use Markdown formatting. Do not use bold text, headings, lists, or bullets.",
 		"Do not copy the evidence word-for-word. Rephrase it naturally while preserving the meaning.",
 		"Write like a concise message I would send to a recruiter or interviewer.",
@@ -243,12 +307,17 @@ function buildGroundedPrompt(
 		"Use repository evidence for tech stack, purpose, implementation details, design tradeoffs, setup, files, and what could be improved.",
 		"If the question asks what I would improve, it is allowed to give a future-facing improvement based on visible evidence gaps, such as missing documentation, unclear evaluation details, limited README explanation, missing deployment notes, or unclear tradeoff documentation. Make it clear as what I would improve now, not as a past fact.",
 		"Do not refuse improvement questions just because the evidence does not explicitly contain a section called improvements.",
+		"If the question asks for my judgement, such as which experience taught me the most, what I am proudest of, my biggest challenge or my strongest skill, give my view: pick an answer and explain it with the evidence, for example the scope, the scale or the new skills involved. Do not refuse just because the evidence never states the opinion, and do not invent facts to support it.",
 		"Keep the answer complete, natural, and self-contained.",
-		"Keep the answer to one to three short paragraphs unless the question clearly asks for more detail.",
+		"Keep the answer under 90 words, in one or two short paragraphs, unless the question clearly asks for more detail.",
 		retryForCompletion
 			? "The previous answer was incomplete. Return a complete answer with a clear final sentence."
 			: null,
-		"If the evidence is insufficient, say that I do not have enough information to answer reliably.",
+		"Never refuse because the evidence uses different words from the question. Questions about internships, jobs, roles or experience are about every role in my experience section, whatever its title: answer by describing those roles.",
+		"Answer from whatever evidence relates to the question. Only if nothing in the evidence relates to it, say that I do not have enough information to answer reliably.",
+		earlierQuestions.length > 0
+			? `Earlier questions in this conversation, oldest first (the latest question may refer back to them): ${earlierQuestions.join(" | ")}`
+			: null,
 		"",
 		`Question: ${question}`,
 		"",

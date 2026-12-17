@@ -178,6 +178,7 @@ function App() {
 					message: trimmedQuestion,
 					conversationId,
 					conversationState,
+					stream: true,
 				}),
 			});
 
@@ -186,24 +187,42 @@ function App() {
 				throw new Error(response.status === 429 ? "The chat is temporarily rate limited. Please try again shortly." : `Chat request failed: ${response.status} ${body}`);
 			}
 
-			const payload = (await response.json()) as ChatResponse;
-
-			if (payload.suggestions && payload.suggestions.length > 0) {
-				setSuggestions(payload.suggestions);
+			// Calendar replies come back as plain JSON; answers stream as events.
+			if (!response.headers.get("Content-Type")?.includes("text/event-stream") || !response.body) {
+				const payload = (await response.json()) as ChatResponse;
+				applyExtras(payload);
+				setMessages((currentMessages) => [
+					...currentMessages,
+					{ role: "assistant", content: payload.answer, response: payload },
+				]);
+				return;
 			}
 
-			if (payload.conversationState) {
-				setConversationState(payload.conversationState);
-			}
+			let started = false;
+			const showAnswer = (content: string, response?: ChatResponse) =>
+				setMessages((currentMessages) => {
+					const message: ChatMessage = { role: "assistant", content, response };
+					return started
+						? [...currentMessages.slice(0, -1), message]
+						: ((started = true), [...currentMessages, message]);
+				});
 
-			setMessages((currentMessages) => [
-				...currentMessages,
-				{
-					role: "assistant",
-					content: payload.answer,
-					response: payload,
-				},
-			]);
+			let text = "";
+
+			await readEvents(response.body, (event, data) => {
+				if (event === "text") {
+					text += (data as { text: string }).text;
+					showAnswer(text);
+				} else if (event === "answer") {
+					const payload = data as ChatResponse;
+					text = payload.answer;
+					showAnswer(text, payload);
+				} else if (event === "done") {
+					applyExtras(data as Partial<ChatResponse>);
+				} else if (event === "error") {
+					throw new Error((data as { message: string }).message);
+				}
+			});
 		} catch (requestError) {
 			const message =
 				requestError instanceof Error
@@ -213,6 +232,16 @@ function App() {
 			setError(message);
 		} finally {
 			setIsLoading(false);
+		}
+	}
+
+	function applyExtras(payload: Partial<ChatResponse>) {
+		if (payload.suggestions && payload.suggestions.length > 0) {
+			setSuggestions(payload.suggestions);
+		}
+
+		if (payload.conversationState) {
+			setConversationState(payload.conversationState);
 		}
 	}
 
@@ -327,7 +356,7 @@ function App() {
 							))
 						)}
 
-						{isLoading ? (
+						{isLoading && messages[messages.length - 1]?.role !== "assistant" ? (
 							<article className="chat-message assistant">
 								<div className="message-meta">Vansh</div>
 								<div className="message-content muted">
@@ -471,6 +500,37 @@ function getLatestSuggestions(messages: ChatMessage[]): string[] {
 	}
 
 	return starterSuggestions;
+}
+
+/** Read a server-sent event stream, calling `onEvent` for each complete event. */
+async function readEvents(
+	body: ReadableStream<Uint8Array>,
+	onEvent: (event: string, data: unknown) => void,
+): Promise<void> {
+	const reader = body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = "";
+
+	for (;;) {
+		const { value, done } = await reader.read();
+
+		if (done) {
+			return;
+		}
+
+		buffer += decoder.decode(value, { stream: true });
+		const blocks = buffer.split("\n\n");
+		buffer = blocks.pop() ?? "";
+
+		for (const block of blocks) {
+			const event = /^event: (.+)$/m.exec(block)?.[1];
+			const data = /^data: (.+)$/m.exec(block)?.[1];
+
+			if (event && data) {
+				onEvent(event, JSON.parse(data));
+			}
+		}
+	}
 }
 
 function getTopicAffinity(question: string, state: ConversationState | null): number {

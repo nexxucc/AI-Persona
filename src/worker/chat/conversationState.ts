@@ -1,4 +1,3 @@
-import { raceModels } from "../ai/raceModels";
 import type { EvidenceResult } from "../retrieval/types";
 import { findTopics, getTopic, getTopicForRepository } from "./topics";
 
@@ -15,8 +14,6 @@ const MAX_ASKED = 8;
 const MAX_INTENT_CHARS = 240;
 const MAX_QUESTION_CHARS = 300;
 const ANSWER_TOPIC_BOOST = 0.6;
-const REWRITE_MODELS = ["gemini-flash-lite-latest", "gemini-2.5-flash"];
-const REWRITE_TIMEOUT_MS = 6000;
 
 export type TopicState = {
 	label: string;
@@ -120,51 +117,14 @@ export function isVagueFollowUp(question: string, state: ConversationState): boo
 	return refersBack || continuesThread || wordCount <= 2;
 }
 
-/** Rewrite a vague follow-up into a question that stands on its own. */
-export async function resolveFollowUp(
-	apiKeys: string[],
-	question: string,
-	state: ConversationState,
-): Promise<string> {
-	const focus = topTopics(state, 2).map((topic) => topic.label);
-	const fallback = focus.length > 0 ? `${question} (about ${focus[0]})` : question;
-
-	if (apiKeys.length === 0) {
-		return fallback;
-	}
-
-	const prompt = [
-		"Rewrite the visitor's latest message into one standalone question for a search over Vansh Jain's resume and projects.",
-		"If the latest message names its own subject (for example internships, a project or a skill), keep that subject and use the focus only to fill in what is missing.",
-		"If the previous question asked about a group (internships, projects, certifications, skills), then 'which one', 'which of them' or 'the best one' asks to compare that whole group: rewrite it as a question about the group, never about one member.",
-		"Otherwise resolve words like it, that, those, this or one to ONE topic: the subject of the previous answer or question, otherwise the strongest focus. Never merge two topics into one question. Keep the visitor's meaning and wording; do not add new topics or qualifiers.",
-		"Return only the rewritten question.",
-		"",
-		`Conversation focus, strongest first: ${focus.join("; ") || "none"}`,
-		state.lastQuestion ? `Previous question: ${state.lastQuestion}` : "",
-		state.lastAnswerTopics.length > 0
-			? `The previous answer was about: ${state.lastAnswerTopics.map((id) => getTopic(id)?.label).filter(Boolean).join(", ")}`
-			: "",
-		`Latest message: ${question}`,
-	]
-		.filter(Boolean)
-		.join("\n");
-
-	try {
-		const rewritten = await withTimeout(
-			raceModels(apiKeys, REWRITE_MODELS, (apiKey, model) => requestText(apiKey, model, prompt)),
-			REWRITE_TIMEOUT_MS,
-		);
-		const cleaned = cleanText(rewritten, MAX_QUESTION_CHARS);
-
-		return cleaned.length >= 8 ? cleaned : fallback;
-	} catch (error) {
-		console.warn(
-			"Follow-up rewrite used the local fallback:",
-			(error instanceof Error ? error.message : String(error)).slice(0, 200),
-		);
-		return fallback;
-	}
+/**
+ * Tie a vague follow-up to the conversation's strongest topic, so search finds
+ * the right material ("how did you deploy it? (about AI Persona)"). The answer
+ * model also sees the earlier questions, so it reads the wording correctly.
+ */
+export function resolveFollowUp(question: string, state: ConversationState): string {
+	const focus = topTopics(state, 1)[0];
+	return focus ? `${question} (about ${focus.label})` : question;
 }
 
 /** Decay the old focus, then boost what this turn is about. */
@@ -257,11 +217,24 @@ export function advanceConversationState(
 export function buildRetrievalQuery(resolvedQuestion: string): string {
 	const expansions = findTopics(resolvedQuestion)
 		.map((id) => getTopic(id))
-		.filter((topic) => topic && topic.kind !== "skill" && topic.kind !== "theme")
+		// Projects are found by their name; their summary would only add generic words.
+		.filter((topic) => topic && !topic.repository && topic.kind !== "skill" && topic.kind !== "theme")
 		.slice(0, 2)
 		.map((topic) => `${topic!.label}: ${topic!.summary}`);
 
 	return expansions.length > 0 ? `${resolvedQuestion} (${expansions.join(" ")})` : resolvedQuestion;
+}
+
+/**
+ * Whether the question names a specific project or employer. Keyword search
+ * finds those reliably, so the slower semantic search can be skipped.
+ * Broader subjects such as certifications still need semantic search.
+ */
+export function namesKnownSubject(question: string): boolean {
+	return findTopics(question).some((id) => {
+		const topic = getTopic(id);
+		return Boolean(topic?.repository) || (topic?.kind === "employer" && id !== "experience");
+	});
 }
 
 export function topTopics(state: ConversationState, count: number): Array<TopicState & { id: string }> {
@@ -319,35 +292,6 @@ export function withIntent(state: ConversationState, intent: string | null): Con
 	return cleaned ? { ...state, intent: cleaned } : state;
 }
 
-async function requestText(apiKey: string, model: string, prompt: string): Promise<string> {
-	const response = await fetch(
-		`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-		{
-			method: "POST",
-			signal: AbortSignal.timeout(REWRITE_TIMEOUT_MS),
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				contents: [{ role: "user", parts: [{ text: prompt }] }],
-				generationConfig: {
-					temperature: 0.1,
-					maxOutputTokens: 80,
-					...(model === "gemini-2.5-flash" ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-				},
-			}),
-		},
-	);
-
-	if (!response.ok) {
-		throw new Error(`Gemini follow-up rewrite failed: ${response.status} ${await response.text()}`);
-	}
-
-	const payload = (await response.json()) as {
-		candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-	};
-
-	return payload.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
-}
-
 function cleanText(value: unknown, maxLength: number): string {
 	return typeof value === "string" ? value.replace(/\s+/g, " ").trim().replace(/^"|"$/g, "").slice(0, maxLength) : "";
 }
@@ -364,21 +308,4 @@ function stringList(value: unknown, maxItems: number, maxLength: number): string
 function clampInteger(value: unknown, min: number, max: number): number {
 	const number = Math.floor(Number(value));
 	return Number.isFinite(number) ? Math.min(Math.max(number, min), max) : min;
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-	return new Promise((resolve, reject) => {
-		const timer = setTimeout(() => reject(new Error("Request timed out.")), timeoutMs);
-
-		promise.then(
-			(value) => {
-				clearTimeout(timer);
-				resolve(value);
-			},
-			(error: unknown) => {
-				clearTimeout(timer);
-				reject(error);
-			},
-		);
-	});
 }

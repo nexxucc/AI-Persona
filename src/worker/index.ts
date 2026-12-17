@@ -2,11 +2,12 @@ import { Hono } from "hono";
 import { getGeminiApiKeys } from "./ai/geminiKeys";
 import { getAvailability, bookCalendarEvent } from "./calendar/googleCalendar";
 import { calendarUnavailableResponse, handleCalendarChatMessage } from "./chat/calendarIntent";
-import { generateGroundedAnswer } from "./chat/groundedAnswer";
+import { streamGroundedAnswer, type GroundedAnswer } from "./chat/groundedAnswer";
 import {
 	advanceConversationState,
 	buildRetrievalQuery,
 	isVagueFollowUp,
+	namesKnownSubject,
 	recordAnswerTopics,
 	resolveFollowUp,
 	sanitizeConversationState,
@@ -14,7 +15,7 @@ import {
 	withIntent,
 } from "./chat/conversationState";
 import { generateFollowUpSuggestions } from "./chat/suggestions";
-import { getTopic } from "./chat/topics";
+import { findRepositories, getTopic } from "./chat/topics";
 import { searchExactEvidence } from "./retrieval/exactSearch";
 import { retrieveHybridEvidence } from "./retrieval/hybridRetrieval";
 import { handleVapiToolCalls, isAuthorizedVapiRequest } from "./voice/vapi";
@@ -106,6 +107,7 @@ app.post("/api/chat", async (c) => {
 			conversationId?: string;
 			conversationState?: unknown;
 			recentQuestions?: unknown;
+			stream?: boolean;
 		}>()
 		.catch(() => null);
 	const message = body?.message?.trim();
@@ -114,43 +116,49 @@ app.post("/api/chat", async (c) => {
 		return c.json({ error: "A non-empty message is required." }, 400);
 	}
 
-	let calendarResponse;
+	const startedAt = Date.now();
 
-	try {
-		calendarResponse = await handleCalendarChatMessage(c.env, message, body?.conversationId);
-	} catch (error) {
+	// The booking check runs alongside the search; most messages are not about booking.
+	const calendarPromise = handleCalendarChatMessage(c.env, message, body?.conversationId).catch((error) => {
 		console.error(
 			"Chat booking failed:",
 			(error instanceof Error ? error.message : String(error)).slice(0, 300),
 		);
-		calendarResponse = calendarUnavailableResponse();
-	}
-
-	if (calendarResponse) {
-		return c.json(calendarResponse);
-	}
-
+		return calendarUnavailableResponse();
+	});
 	const geminiApiKeys = getGeminiApiKeys(c.env);
 	const legacyQuestions = Array.isArray(body?.recentQuestions)
 		? body.recentQuestions.filter((item): item is string => typeof item === "string")
 		: [];
 	const previousState = sanitizeConversationState(body?.conversationState, legacyQuestions);
+	const earlierQuestions = previousState.askedQuestions.slice(-3);
 
-	// A follow-up such as "how did you test it?" is rewritten into a standalone
-	// question from the conversation's current focus before searching.
+	// A follow-up such as "how did you test it?" is tied to the conversation's
+	// current focus, so search finds the right project.
 	const resolvedQuestion = isVagueFollowUp(message, previousState)
-		? await resolveFollowUp(geminiApiKeys, message, previousState)
+		? resolveFollowUp(message, previousState)
 		: message;
 
-	const evidence = await retrieveHybridEvidence(
+	const evidencePromise = retrieveHybridEvidence(
 		c.env.DB,
 		c.env.VECTORIZE,
 		geminiApiKeys,
 		buildRetrievalQuery(resolvedQuestion),
 		{
 			finalLimit: 8,
+			keywordOnly: namesKnownSubject(resolvedQuestion),
+			repositoryHints: findRepositories(resolvedQuestion),
 		},
 	);
+	const calendarResponse = await calendarPromise;
+
+	if (calendarResponse) {
+		evidencePromise.catch(() => {});
+		return c.json(calendarResponse);
+	}
+
+	const evidence = await evidencePromise;
+	const retrievalMs = Date.now() - startedAt;
 
 	const { state: advancedState, currentTopics } = advanceConversationState(
 		previousState,
@@ -159,40 +167,89 @@ app.post("/api/chat", async (c) => {
 		evidence,
 	);
 
-	// The strongest earlier interest that is not the current topic, with a few
-	// facts about it, so one suggestion can connect the two.
-	const bridgeCandidate = topTopics(advancedState, 6).find((topic) => !currentTopics.includes(topic.id));
-	const bridgeTopic = bridgeCandidate ? getTopic(bridgeCandidate.id) ?? null : null;
-	const bridgeEvidence = bridgeTopic
-		? await searchExactEvidence(c.env.DB, `${bridgeTopic.label} ${bridgeTopic.aliases[0] ?? ""}`, {
-				limit: 3,
-			}).catch(() => [])
-		: [];
+	// Suggestions are prepared while the answer streams, so they never delay it.
+	const suggestionsPromise = (async () => {
+		// The strongest earlier interest that is not the current topic, with a
+		// few facts about it, so one suggestion can return to it.
+		const bridgeCandidate = topTopics(advancedState, 6).find((topic) => !currentTopics.includes(topic.id));
+		const bridgeTopic = bridgeCandidate ? getTopic(bridgeCandidate.id) ?? null : null;
+		const bridgeEvidence = bridgeTopic
+			? await searchExactEvidence(c.env.DB, `${bridgeTopic.label} ${bridgeTopic.aliases[0] ?? ""}`, {
+					limit: 3,
+				}).catch(() => [])
+			: [];
 
-	// Follow-up suggestions are generated alongside the answer, so they add no wait.
-	const [groundedAnswer, suggestionResult] = await Promise.all([
-		generateGroundedAnswer(geminiApiKeys, resolvedQuestion, evidence),
-		generateFollowUpSuggestions(geminiApiKeys, {
+		return generateFollowUpSuggestions(c.env.AI, geminiApiKeys, {
 			question: resolvedQuestion,
 			state: advancedState,
 			currentTopics,
 			evidence,
 			bridgeTopic,
 			bridgeEvidence,
-		}),
-	]);
+		});
+	})();
 
-	return c.json({
-		answer: groundedAnswer.answer,
-		supported: groundedAnswer.supported,
-		model: groundedAnswer.model,
-		citations: groundedAnswer.citations,
-		suggestions: suggestionResult.suggestions,
-		conversationState: withIntent(
-			recordAnswerTopics(advancedState, groundedAnswer.answer, currentTopics),
-			suggestionResult.intent,
-		),
-		evidence,
+	let firstTextMs: number | null = null;
+	const answerWith = (onText: (text: string) => void) =>
+		streamGroundedAnswer(c.env.AI, geminiApiKeys, resolvedQuestion, evidence, earlierQuestions, (text) => {
+			firstTextMs ??= Date.now() - startedAt;
+			onText(text);
+		});
+
+	const finish = async (answer: GroundedAnswer) => {
+		const answerMs = Date.now() - startedAt;
+		const suggestionResult = await suggestionsPromise;
+		console.log(
+			JSON.stringify({
+				chatTiming: { retrievalMs, firstTextMs, answerMs, suggestionsMs: Date.now() - startedAt },
+				model: answer.model,
+			}),
+		);
+
+		return {
+			suggestions: suggestionResult.suggestions,
+			conversationState: withIntent(
+				recordAnswerTopics(advancedState, answer.answer, currentTopics),
+				suggestionResult.intent,
+			),
+		};
+	};
+
+	if (body?.stream !== true) {
+		const answer = await answerWith(() => {});
+		const extras = await finish(answer);
+
+		return c.json({ ...answer, ...extras, evidence });
+	}
+
+	// Server-sent events: "text" pieces as they are written, then "answer" with
+	// the cleaned text and sources, then "done" with suggestions and state.
+	const encoder = new TextEncoder();
+	const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+	const writer = writable.getWriter();
+	const send = (event: string, data: unknown) =>
+		writer.write(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)).catch(() => {});
+
+	c.executionCtx.waitUntil(
+		(async () => {
+			try {
+				const answer = await answerWith((text) => void send("text", { text }));
+				await send("answer", answer);
+				await send("done", await finish(answer));
+			} catch (error) {
+				console.error("Chat stream failed:", error instanceof Error ? error.message : String(error));
+				await send("error", { message: "The answer could not be completed. Please try again." });
+			} finally {
+				await writer.close().catch(() => {});
+			}
+		})(),
+	);
+
+	return new Response(readable, {
+		headers: {
+			"Content-Type": "text/event-stream; charset=utf-8",
+			"Cache-Control": "no-cache",
+		},
 	});
 });
 

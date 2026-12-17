@@ -345,6 +345,13 @@ export function getTopicForRepository(repository: string | null | undefined): To
 	return repository ? TOPIC_BY_REPOSITORY.get(repository.toLowerCase()) : undefined;
 }
 
+/** Repositories of the projects the text names. */
+export function findRepositories(text: string): string[] {
+	return findTopics(text)
+		.map((id) => getTopic(id)?.repository)
+		.filter((repository): repository is string => Boolean(repository));
+}
+
 /** Topic ids mentioned in the text, matched as whole words or phrases. */
 export function findTopics(text: string): string[] {
 	const haystack = ` ${text

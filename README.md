@@ -37,8 +37,9 @@ flowchart TD
       Worker --> Calendar[Calendar intent\n+ D1 session state]
     end
 
-    Semantic -->|query embedding| Gemini[Gemini\nembeddings + 2.5-flash]
-    Grounded --> Gemini
+    Semantic -->|query embedding| Gemini[Gemini\nembeddings + fallback answers]
+    Grounded -->|streamed| WAI[Workers AI\nLlama 3.3 70B]
+    Grounded -.->|fallback| Gemini
     Exact --> D1[(D1: source_chunks\n+ FTS + sessions)]
     Semantic --> D1
     Calendar --> GCal[Google Calendar API\nfree/busy + event + Meet]
@@ -48,7 +49,7 @@ flowchart TD
     Semantic --> Vector
 ```
 
-**Flow:** both interfaces hit one Cloudflare Worker. For a factual question it runs **hybrid retrieval** — D1 FTS5 (exact/keyword: repo names, files, commits) plus Cloudflare Vectorize (semantic, Gemini embeddings) — merges, de-dupes, and scopes the evidence, then asks Gemini 2.5-flash to answer **only** from that evidence. If generation fails, a deterministic evidence fallback keeps the answer grounded. Calendar messages are intercepted before RAG and handled deterministically against Google Calendar.
+**Flow:** both interfaces hit one Cloudflare Worker. For a factual question it runs **hybrid retrieval** — D1 FTS5 (exact/keyword: repo names, files, commits) plus Cloudflare Vectorize (semantic, Gemini embeddings) — merges, de-dupes, and scopes the evidence, then streams an answer from Workers AI (Llama 3.3 70B) built **only** from that evidence, so the first words appear in about a second. Questions that name a project or employer skip the embedding call and use keyword search alone. If Workers AI fails, Gemini answers instead, and a deterministic evidence fallback covers the case where both fail. Calendar messages are intercepted before RAG and handled deterministically against Google Calendar.
 
 ## Tech stack
 
@@ -59,7 +60,7 @@ flowchart TD
 | Exact retrieval | Cloudflare D1 (SQLite) + FTS5 |
 | Semantic retrieval | Cloudflare Vectorize (768-dim, cosine) |
 | Embeddings | Gemini `gemini-embedding-001` |
-| Generation | Gemini `gemini-2.5-flash` (thinking disabled) |
+| Generation | Workers AI `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, streamed; Gemini `gemini-2.5-flash` as fallback |
 | Voice | Vapi (Deepgram STT + TTS) |
 | Calendar | Google Calendar API (OAuth refresh token) |
 

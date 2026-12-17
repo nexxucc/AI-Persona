@@ -28,6 +28,9 @@
 			"index_name": "persona-vectors-dev"
 		}
 	],
+	"ai": {
+		"binding": "AI"
+	},
 	"env": {
 		"development": {
 			"vars": {
@@ -48,7 +51,11 @@
 					"index_name": "persona-vectors-dev",
 					"remote": true
 				}
-			]
+			],
+			"ai": {
+				"binding": "AI",
+				"remote": true
+			}
 		}
 	},
 	"assets": {
