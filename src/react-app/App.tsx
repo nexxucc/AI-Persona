@@ -11,6 +11,7 @@ const PHONE_LINK = "tel:+919108218530";
 const AGENT_CALL_LINK = "tel:+12396869043";
 const CONVERSATION_ID_STORAGE_KEY = "ai-persona-conversation-id";
 const MESSAGES_STORAGE_KEY = "ai-persona-messages";
+const STATE_STORAGE_KEY = "ai-persona-conversation-state";
 
 type Citation = {
 	index: number;
@@ -31,12 +32,20 @@ type Evidence = {
 	retrievalMode: "exact" | "semantic" | "hybrid";
 };
 
+// The server owns this object; the browser keeps it for the session and sends
+// it back with each message. Only the topic weights are read here.
+type ConversationState = {
+	topics?: Record<string, { label: string; weight: number; terms?: string[] }>;
+	[key: string]: unknown;
+};
+
 type ChatResponse = {
 	answer: string;
 	supported: boolean;
 	model: string;
 	citations: Citation[];
 	suggestions?: string[];
+	conversationState?: ConversationState;
 	evidence: Evidence[];
 };
 
@@ -89,6 +98,9 @@ function App() {
 	const [isLoading, setIsLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [suggestions, setSuggestions] = useState(() => getLatestSuggestions(loadStoredMessages()));
+	const [conversationState, setConversationState] = useState<ConversationState | null>(() =>
+		loadStoredState(),
+	);
 	const [isContactOpen, setIsContactOpen] = useState(false);
 	const [isDarkMode, setIsDarkMode] = useState(() => {
 		// Dark by default; light only if the visitor chose it before.
@@ -109,6 +121,12 @@ function App() {
 		sessionStorage.setItem(MESSAGES_STORAGE_KEY, JSON.stringify(messages));
 	}, [messages]);
 
+	useEffect(() => {
+		if (conversationState) {
+			sessionStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(conversationState));
+		}
+	}, [conversationState]);
+
 	// Re-rank suggestions live as the visitor types.
 	const visibleSuggestions = useMemo(() => {
 		const askedQuestions = new Set(
@@ -120,10 +138,10 @@ function App() {
 			...suggestionCatalog,
 		];
 
-		return rankSuggestions(input, pool, suggestions).filter(
+		return rankSuggestions(input, pool, suggestions, conversationState).filter(
 			(question) => !askedQuestions.has(normaliseQuestion(question)),
 		);
-	}, [input, messages, suggestions]);
+	}, [input, messages, suggestions, conversationState]);
 
 	const themeLabel = useMemo(
 		() => (isDarkMode ? "Switch to light mode" : "Switch to dark mode"),
@@ -141,10 +159,6 @@ function App() {
 		setError(null);
 		setIsLoading(true);
 
-		const recentQuestions = messages
-			.filter((message) => message.role === "user")
-			.map((message) => message.content)
-			.slice(-4);
 
 		setMessages((currentMessages) => [
 			...currentMessages,
@@ -163,7 +177,7 @@ function App() {
 				body: JSON.stringify({
 					message: trimmedQuestion,
 					conversationId,
-					recentQuestions,
+					conversationState,
 				}),
 			});
 
@@ -176,6 +190,10 @@ function App() {
 
 			if (payload.suggestions && payload.suggestions.length > 0) {
 				setSuggestions(payload.suggestions);
+			}
+
+			if (payload.conversationState) {
+				setConversationState(payload.conversationState);
 			}
 
 			setMessages((currentMessages) => [
@@ -455,11 +473,41 @@ function getLatestSuggestions(messages: ChatMessage[]): string[] {
 	return starterSuggestions;
 }
 
+function getTopicAffinity(question: string, state: ConversationState | null): number {
+	const text = ` ${normaliseQuestion(question)} `;
+	let affinity = 0;
+
+	for (const topic of Object.values(state?.topics ?? {})) {
+		const terms = [topic.label, ...(topic.terms ?? [])].map(normaliseQuestion).filter(Boolean);
+
+		if (terms.some((term) => text.includes(` ${term} `))) {
+			affinity += Math.min(topic.weight, 1.5);
+		}
+	}
+
+	return affinity;
+}
+
+function loadStoredState(): ConversationState | null {
+	try {
+		const stored = sessionStorage.getItem(STATE_STORAGE_KEY);
+		const parsed: unknown = stored ? JSON.parse(stored) : null;
+		return parsed && typeof parsed === "object" ? (parsed as ConversationState) : null;
+	} catch {
+		return null;
+	}
+}
+
 function normaliseQuestion(value: string): string {
 	return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-function rankSuggestions(input: string, pool: string[], fallback: string[]): string[] {
+function rankSuggestions(
+	input: string,
+	pool: string[],
+	fallback: string[],
+	state: ConversationState | null,
+): string[] {
 	const terms = normaliseQuestion(input)
 		.split(" ")
 		.filter((term) => term.length >= 2 && !SUGGESTION_STOPWORDS.has(term));
@@ -472,10 +520,12 @@ function rankSuggestions(input: string, pool: string[], fallback: string[]): str
 	const scored = unique
 		.map((question) => {
 			const words = normaliseQuestion(question).split(" ");
-			const score = terms.reduce(
+			const matches = terms.reduce(
 				(total, term) => total + (words.some((word) => word.startsWith(term)) ? 1 : 0),
 				0,
 			);
+			// Typed words decide; among equal matches, prefer what the conversation is about.
+			const score = matches > 0 ? matches * 2 + getTopicAffinity(question, state) : 0;
 			return { question, score };
 		})
 		.filter((item) => item.score > 0)

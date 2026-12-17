@@ -1069,7 +1069,17 @@ function dedupeEvidenceForDisplay(
 	const resumeLimit = broadQuery ? 4 : 2;
 	let resumeCount = 0;
 
-	for (const result of results) {
+	// Resume evidence keeps its place in the ranking, but those places go to
+	// primary-resume chunks before supporting ones, so a supporting chunk that
+	// happens to share a word with the question cannot crowd out the answer.
+	const resumeQueue = results
+		.filter((result) => result.sourceType === "resume")
+		.sort((left, right) => Number(isResumeVariant(left)) - Number(isResumeVariant(right)));
+	const ordered = results.map((result) =>
+		result.sourceType === "resume" ? resumeQueue.shift() ?? result : result,
+	);
+
+	for (const result of ordered) {
 		if (seenChunks.has(result.chunkId)) {
 			continue;
 		}

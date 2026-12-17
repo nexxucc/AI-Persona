@@ -282,9 +282,30 @@ async function setSession(
 }
 
 async function clearSession(env: AppBindings, conversationKey: string): Promise<void> {
-	await env.DB.prepare(`DELETE FROM chat_sessions WHERE conversation_id = ?`)
-		.bind(conversationKey)
-		.run();
+	// Clearing is housekeeping: an expired row is ignored on read anyway, so a
+	// failed delete must not break the reply.
+	try {
+		await env.DB.prepare(`DELETE FROM chat_sessions WHERE conversation_id = ?`)
+			.bind(conversationKey)
+			.run();
+	} catch (error) {
+		console.warn("Could not clear the booking session:", describeError(error));
+	}
+}
+
+/**
+ * Shown when booking in chat cannot continue, for example when the database
+ * rejects writes. Booking by voice keeps its state in the call itself.
+ */
+export function calendarUnavailableResponse(): CalendarChatResponse {
+	return calendarResponse(
+		"I can't schedule calls in this chat right now. You can book one through the voice agent on this page, or try again here in a few hours.",
+		"calendar-unavailable",
+	);
+}
+
+function describeError(error: unknown): string {
+	return (error instanceof Error ? error.message : String(error)).slice(0, 200);
 }
 
 function selectPrivacyPreservingSlots(slots: AvailabilitySlot[]): AvailabilitySlot[] {

@@ -41,6 +41,8 @@ const MAX_EVIDENCE_ITEMS = 8;
 const MAX_EVIDENCE_CHARS = 950;
 const MAX_GENERATION_ATTEMPTS = 2;
 const BASE_RETRY_DELAY_MS = 2500;
+// A hung request moves on to the next model instead of stalling the visitor.
+const ANSWER_REQUEST_TIMEOUT_MS = 15000;
 
 export async function generateGroundedAnswer(
 	apiKeys: string[],
@@ -139,7 +141,7 @@ async function generateContentWithTransientRetry(
 		} catch (error) {
 			lastError = error instanceof Error ? error : new Error(String(error));
 
-			if (isGeminiQuotaError(lastError)) {
+			if (isGeminiQuotaError(lastError) || isTimeoutError(lastError)) {
 				throw lastError;
 			}
 
@@ -163,6 +165,7 @@ async function generateContent(
 		`https://generativelanguage.googleapis.com/v1beta/models/${model.name}:generateContent?key=${encodeURIComponent(apiKey)}`,
 		{
 			method: "POST",
+			signal: AbortSignal.timeout(ANSWER_REQUEST_TIMEOUT_MS),
 			headers: {
 				"Content-Type": "application/json",
 			},
@@ -197,8 +200,13 @@ async function generateContent(
 	return response.json();
 }
 
+function isTimeoutError(error: Error): boolean {
+	return error.name === "TimeoutError" || error.name === "AbortError" || /timed? ?out|aborted/i.test(error.message);
+}
+
 function isRetryableGeminiError(error: Error): boolean {
 	return (
+		isTimeoutError(error) ||
 		error.message.includes(" 500 ") ||
 		error.message.includes(" 502 ") ||
 		error.message.includes(" 503 ") ||

@@ -1,9 +1,21 @@
 import { Hono } from "hono";
 import { getGeminiApiKeys } from "./ai/geminiKeys";
 import { getAvailability, bookCalendarEvent } from "./calendar/googleCalendar";
-import { handleCalendarChatMessage } from "./chat/calendarIntent";
+import { calendarUnavailableResponse, handleCalendarChatMessage } from "./chat/calendarIntent";
 import { generateGroundedAnswer } from "./chat/groundedAnswer";
+import {
+	advanceConversationState,
+	buildRetrievalQuery,
+	isVagueFollowUp,
+	recordAnswerTopics,
+	resolveFollowUp,
+	sanitizeConversationState,
+	topTopics,
+	withIntent,
+} from "./chat/conversationState";
 import { generateFollowUpSuggestions } from "./chat/suggestions";
+import { getTopic } from "./chat/topics";
+import { searchExactEvidence } from "./retrieval/exactSearch";
 import { retrieveHybridEvidence } from "./retrieval/hybridRetrieval";
 import { handleVapiToolCalls, isAuthorizedVapiRequest } from "./voice/vapi";
 import type { HealthResponse } from "../shared/types/health";
@@ -89,47 +101,85 @@ app.post("/api/vapi/tools", async (c) => {
 
 app.post("/api/chat", async (c) => {
 	const body = await c.req
-		.json<{ message?: string; conversationId?: string; recentQuestions?: unknown }>()
+		.json<{
+			message?: string;
+			conversationId?: string;
+			conversationState?: unknown;
+			recentQuestions?: unknown;
+		}>()
 		.catch(() => null);
 	const message = body?.message?.trim();
-	const recentQuestions = Array.isArray(body?.recentQuestions)
-		? body.recentQuestions
-				.filter((item): item is string => typeof item === "string")
-				.map((item) => item.trim().slice(0, 200))
-				.filter(Boolean)
-				.slice(-4)
-		: [];
 
 	if (!message) {
 		return c.json({ error: "A non-empty message is required." }, 400);
 	}
 
-	const calendarResponse = await handleCalendarChatMessage(
-		c.env,
-		message,
-		body?.conversationId,
-	);
+	let calendarResponse;
+
+	try {
+		calendarResponse = await handleCalendarChatMessage(c.env, message, body?.conversationId);
+	} catch (error) {
+		console.error(
+			"Chat booking failed:",
+			(error instanceof Error ? error.message : String(error)).slice(0, 300),
+		);
+		calendarResponse = calendarUnavailableResponse();
+	}
 
 	if (calendarResponse) {
 		return c.json(calendarResponse);
 	}
 
 	const geminiApiKeys = getGeminiApiKeys(c.env);
+	const legacyQuestions = Array.isArray(body?.recentQuestions)
+		? body.recentQuestions.filter((item): item is string => typeof item === "string")
+		: [];
+	const previousState = sanitizeConversationState(body?.conversationState, legacyQuestions);
+
+	// A follow-up such as "how did you test it?" is rewritten into a standalone
+	// question from the conversation's current focus before searching.
+	const resolvedQuestion = isVagueFollowUp(message, previousState)
+		? await resolveFollowUp(geminiApiKeys, message, previousState)
+		: message;
 
 	const evidence = await retrieveHybridEvidence(
 		c.env.DB,
 		c.env.VECTORIZE,
 		geminiApiKeys,
-		message,
+		buildRetrievalQuery(resolvedQuestion),
 		{
 			finalLimit: 8,
 		},
 	);
 
+	const { state: advancedState, currentTopics } = advanceConversationState(
+		previousState,
+		message,
+		resolvedQuestion,
+		evidence,
+	);
+
+	// The strongest earlier interest that is not the current topic, with a few
+	// facts about it, so one suggestion can connect the two.
+	const bridgeCandidate = topTopics(advancedState, 6).find((topic) => !currentTopics.includes(topic.id));
+	const bridgeTopic = bridgeCandidate ? getTopic(bridgeCandidate.id) ?? null : null;
+	const bridgeEvidence = bridgeTopic
+		? await searchExactEvidence(c.env.DB, `${bridgeTopic.label} ${bridgeTopic.aliases[0] ?? ""}`, {
+				limit: 3,
+			}).catch(() => [])
+		: [];
+
 	// Follow-up suggestions are generated alongside the answer, so they add no wait.
-	const [groundedAnswer, suggestions] = await Promise.all([
-		generateGroundedAnswer(geminiApiKeys, message, evidence),
-		generateFollowUpSuggestions(geminiApiKeys, message, recentQuestions, evidence),
+	const [groundedAnswer, suggestionResult] = await Promise.all([
+		generateGroundedAnswer(geminiApiKeys, resolvedQuestion, evidence),
+		generateFollowUpSuggestions(geminiApiKeys, {
+			question: resolvedQuestion,
+			state: advancedState,
+			currentTopics,
+			evidence,
+			bridgeTopic,
+			bridgeEvidence,
+		}),
 	]);
 
 	return c.json({
@@ -137,7 +187,11 @@ app.post("/api/chat", async (c) => {
 		supported: groundedAnswer.supported,
 		model: groundedAnswer.model,
 		citations: groundedAnswer.citations,
-		suggestions,
+		suggestions: suggestionResult.suggestions,
+		conversationState: withIntent(
+			recordAnswerTopics(advancedState, groundedAnswer.answer, currentTopics),
+			suggestionResult.intent,
+		),
 		evidence,
 	});
 });
