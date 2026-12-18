@@ -90,6 +90,9 @@ cp .dev.vars.example .dev.vars
 #   GEMINI_API_KEY, GEMINI_API_KEYS (comma-separated for quota rotation),
 #   GROQ_API_KEYS (comma-separated, rotated on rate limits; optional),
 #   GOOGLE_CLIENT_ID / SECRET / REFRESH_TOKEN, GOOGLE_*_CALENDAR_ID,
+#   (refresh token: create a "Desktop app" OAuth client in a published Google
+#   Auth Platform app, then run node scripts/google/get-refresh-token.mjs with
+#   GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET set),
 #   GOOGLE_DEFAULT_TIMEZONE, VAPI_WEBHOOK_SECRET
 
 # 3. Database schema
