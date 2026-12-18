@@ -1,4 +1,5 @@
 import { isGeminiQuotaError, withGeminiKeyRotation } from "../ai/geminiKeys";
+import { streamGroqWithRotation } from "../ai/groq";
 import { FAST_MODEL, streamText } from "../ai/workersAi";
 import type { EvidenceResult } from "../retrieval/types";
 
@@ -47,12 +48,13 @@ const BASE_RETRY_DELAY_MS = 2500;
 const ANSWER_REQUEST_TIMEOUT_MS = 15000;
 
 /**
- * Stream the answer from Workers AI, passing each piece to `onText`. If the
- * fast model fails before writing anything, Gemini answers instead and its
- * whole answer is passed on at once.
+ * Stream the answer, trying the fastest host first: Groq (rotating keys, then
+ * models), then Workers AI, then Gemini, whose whole answer is passed on at
+ * once. A host that fails before writing anything hands over to the next.
  */
 export async function streamGroundedAnswer(
 	ai: Ai,
+	groqApiKeys: string[],
 	apiKeys: string[],
 	question: string,
 	evidence: EvidenceResult[],
@@ -67,36 +69,41 @@ export async function streamGroundedAnswer(
 		return unsupported;
 	}
 
+	const prompt = buildGroundedPrompt(question, selectedEvidence, false, earlierQuestions);
 	let streamed = false;
+	const forward = (piece: string) => {
+		streamed = true;
+		onText(piece);
+	};
+	const hosts: Array<() => Promise<{ text: string; model: string }>> = [
+		...(groqApiKeys.length > 0
+			? [() => streamGroqWithRotation(groqApiKeys, prompt, MAX_ANSWER_TOKENS, forward)]
+			: []),
+		async () => ({ text: await streamText(ai, prompt, MAX_ANSWER_TOKENS, forward), model: FAST_MODEL }),
+	];
 
-	try {
-		const text = await streamText(
-			ai,
-			buildGroundedPrompt(question, selectedEvidence, false, earlierQuestions),
-			MAX_ANSWER_TOKENS,
-			(piece) => {
-				streamed = true;
-				onText(piece);
-			},
-		);
-		const answer = cleanAnswer(text);
+	for (const host of hosts) {
+		try {
+			const { text, model } = await host();
+			const answer = cleanAnswer(text);
 
-		if (answer) {
-			return {
-				answer,
-				supported: !answer.toLowerCase().includes("not enough information"),
-				citations: createCitations(selectedEvidence),
-				model: FAST_MODEL,
-			};
-		}
-	} catch (error) {
-		console.warn(
-			"Fast answer model failed:",
-			(error instanceof Error ? error.message : String(error)).slice(0, 200),
-		);
+			if (answer) {
+				return {
+					answer,
+					supported: !answer.toLowerCase().includes("not enough information"),
+					citations: createCitations(selectedEvidence),
+					model,
+				};
+			}
+		} catch (error) {
+			console.warn(
+				"Answer host failed:",
+				(error instanceof Error ? error.message : String(error)).slice(0, 200),
+			);
 
-		if (streamed) {
-			throw error;
+			if (streamed) {
+				throw error;
+			}
 		}
 	}
 
@@ -298,7 +305,7 @@ function buildGroundedPrompt(
 		"Do not say you are an AI representative.",
 		"Do not refer to Vansh in third person unless the question specifically asks for third-person wording.",
 		"Do not include bracket citations like [1], [2], or source markers inside the answer text.",
-		"Do not mention file names, file paths, READMEs or documents; describe the work itself.",
+		"Do not mention file names, file paths, READMEs or documents, and do not include commands or code; describe the work itself.",
 		"Do not use Markdown formatting. Do not use bold text, headings, lists, or bullets.",
 		"Do not copy the evidence word-for-word. Rephrase it naturally while preserving the meaning.",
 		"Write like a concise message I would send to a recruiter or interviewer.",
@@ -381,6 +388,10 @@ function isIncompleteAnswer(answer: string): boolean {
 
 function cleanAnswer(answer: string): string {
 	return answer
+		// Some models write non-breaking hyphens and spaces; keep plain ones.
+		.replace(/[\u2010\u2011]/g, "-")
+		.replace(/[\u00a0\u202f]/g, " ")
+		.replace(/`/g, "")
 		.replace(/\*\*(.*?)\*\*/g, "$1")
 		.replace(/\s*\[[0-9]+]\s*/g, " ")
 		.replace(/[ \t]{2,}/g, " ")

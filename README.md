@@ -38,7 +38,8 @@ flowchart TD
     end
 
     Semantic -->|query embedding| Gemini[Gemini\nembeddings + fallback answers]
-    Grounded -->|streamed| WAI[Workers AI\nLlama 3.3 70B]
+    Grounded -->|streamed| Groq[Groq\ngpt-oss-120b]
+    Grounded -.->|fallback| WAI[Workers AI\nLlama 3.3 70B]
     Grounded -.->|fallback| Gemini
     Exact --> D1[(D1: source_chunks\n+ FTS + sessions)]
     Semantic --> D1
@@ -49,7 +50,7 @@ flowchart TD
     Semantic --> Vector
 ```
 
-**Flow:** both interfaces hit one Cloudflare Worker. For a factual question it runs **hybrid retrieval** — D1 FTS5 (exact/keyword: repo names, files, commits) plus Cloudflare Vectorize (semantic, Gemini embeddings) — merges, de-dupes, and scopes the evidence, then streams an answer from Workers AI (Llama 3.3 70B) built **only** from that evidence, so the first words appear in about a second. Questions that name a project or employer skip the embedding call and use keyword search alone. If Workers AI fails, Gemini answers instead, and a deterministic evidence fallback covers the case where both fail. Calendar messages are intercepted before RAG and handled deterministically against Google Calendar.
+**Flow:** both interfaces hit one Cloudflare Worker. For a factual question it runs **hybrid retrieval** — D1 FTS5 (exact/keyword: repo names, files, commits) plus Cloudflare Vectorize (semantic, Gemini embeddings) — merges, de-dupes, and scopes the evidence, then streams an answer built **only** from that evidence from Groq (`gpt-oss-120b`, keys rotated on rate limits), so a whole answer usually arrives in about a second. Workers AI (Llama 3.3 70B) takes over when Groq is unavailable, and the voice tool uses the same chain. Questions that name a project or employer skip the embedding call and use keyword search alone. If both fail, Gemini answers instead, and a deterministic evidence fallback covers the case where both fail. Calendar messages are intercepted before RAG and handled deterministically against Google Calendar.
 
 ## Tech stack
 
@@ -60,7 +61,7 @@ flowchart TD
 | Exact retrieval | Cloudflare D1 (SQLite) + FTS5 |
 | Semantic retrieval | Cloudflare Vectorize (768-dim, cosine) |
 | Embeddings | Gemini `gemini-embedding-001` |
-| Generation | Workers AI `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, streamed; Gemini `gemini-2.5-flash` as fallback |
+| Generation | Groq `openai/gpt-oss-120b` then `qwen/qwen3.8-27b`, streamed; Workers AI `@cf/meta/llama-3.3-70b-instruct-fp8-fast` and Gemini `gemini-2.5-flash` as fallbacks |
 | Voice | Vapi (Deepgram STT + TTS) |
 | Calendar | Google Calendar API (OAuth refresh token) |
 
@@ -87,6 +88,7 @@ npm install
 # 2. Local secrets — copy and fill in
 cp .dev.vars.example .dev.vars
 #   GEMINI_API_KEY, GEMINI_API_KEYS (comma-separated for quota rotation),
+#   GROQ_API_KEYS (comma-separated, rotated on rate limits; optional),
 #   GOOGLE_CLIENT_ID / SECRET / REFRESH_TOKEN, GOOGLE_*_CALENDAR_ID,
 #   GOOGLE_DEFAULT_TIMEZONE, VAPI_WEBHOOK_SECRET
 

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { getGeminiApiKeys } from "./ai/geminiKeys";
+import { getGroqApiKeys } from "./ai/groq";
 import { getAvailability, bookCalendarEvent } from "./calendar/googleCalendar";
 import { calendarUnavailableResponse, handleCalendarChatMessage } from "./chat/calendarIntent";
 import { streamGroundedAnswer, type GroundedAnswer } from "./chat/groundedAnswer";
@@ -191,7 +192,7 @@ app.post("/api/chat", async (c) => {
 
 	let firstTextMs: number | null = null;
 	const answerWith = (onText: (text: string) => void) =>
-		streamGroundedAnswer(c.env.AI, geminiApiKeys, resolvedQuestion, evidence, earlierQuestions, (text) => {
+		streamGroundedAnswer(c.env.AI, getGroqApiKeys(c.env), geminiApiKeys, resolvedQuestion, evidence, earlierQuestions, (text) => {
 			firstTextMs ??= Date.now() - startedAt;
 			onText(text);
 		});

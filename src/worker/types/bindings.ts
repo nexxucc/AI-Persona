@@ -12,6 +12,10 @@ export type AppBindings = Env & {
 	/** Optional comma-separated list of additional Gemini keys for quota rotation. */
 	GEMINI_API_KEYS?: string;
 
+	/** Optional Groq keys for the fastest answers; comma-separated list plus a single key. */
+	GROQ_API_KEY?: string;
+	GROQ_API_KEYS?: string;
+
 	GOOGLE_CLIENT_ID: string;
 	GOOGLE_CLIENT_SECRET: string;
 	GOOGLE_REFRESH_TOKEN: string;

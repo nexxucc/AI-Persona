@@ -1,4 +1,6 @@
 import { getGeminiApiKeys, isGeminiQuotaError, withGeminiKeyRotation } from "../ai/geminiKeys";
+import { getGroqApiKeys, streamGroqWithRotation } from "../ai/groq";
+import { streamText } from "../ai/workersAi";
 import { bookCalendarEvent, getAvailability } from "../calendar/googleCalendar";
 import { retrieveHybridEvidence } from "../retrieval/hybridRetrieval";
 import type { AvailabilitySlot } from "../calendar/types";
@@ -34,6 +36,7 @@ type GeminiGenerateContentResponse = {
 const VOICE_ANSWER_MODEL = "gemini-2.5-flash";
 const VOICE_GENERATION_ATTEMPTS = 2;
 const VOICE_RETRY_DELAY_MS = 1500;
+const VOICE_MAX_TOKENS = 400;
 
 export async function handleVapiToolCalls(
 	env: AppBindings,
@@ -114,7 +117,7 @@ async function answerQuestion(
 	const generationQuestion = buildVoiceGenerationQuestion(question);
 
 	return generateVoiceGroundedAnswer(
-		getGeminiApiKeys(env),
+		env,
 		generationQuestion,
 		evidence,
 		question,
@@ -122,7 +125,7 @@ async function answerQuestion(
 }
 
 async function generateVoiceGroundedAnswer(
-	apiKeys: string[],
+	env: AppBindings,
 	question: string,
 	evidence: EvidenceResult[],
 	originalQuestion: string,
@@ -133,7 +136,7 @@ async function generateVoiceGroundedAnswer(
 		return "I do not have enough retrieved evidence to answer that reliably.";
 	}
 
-	const answer = await requestVoiceAnswer(apiKeys, question, evidenceText);
+	const answer = await requestVoiceAnswer(env, question, evidenceText);
 
 	if (isUsableVoiceAnswer(answer)) {
 		return sanitizeVoiceAnswer(answer);
@@ -143,7 +146,7 @@ async function generateVoiceGroundedAnswer(
 }
 
 async function requestVoiceAnswer(
-	apiKeys: string[],
+	env: AppBindings,
 	question: string,
 	evidenceText: string,
 ): Promise<string | null> {
@@ -155,7 +158,7 @@ async function requestVoiceAnswer(
 		"Do not mention citations, chunk IDs, source titles, or internal retrieval details.",
 		"Return one complete paragraph of 3 to 5 complete sentences.",
 		"The answer must be complete and must not stop mid-sentence.",
-		"Begin directly with the answer. Do not add markdown bullets.",
+		"Begin directly with the answer. Do not add markdown bullets, code, commands, file names or file paths.",
 		"If the evidence is not enough, say that the available evidence does not verify the answer reliably.",
 		"",
 		"Question:",
@@ -165,8 +168,30 @@ async function requestVoiceAnswer(
 		evidenceText,
 	].join("\n");
 
+	// Fastest host first, as in chat: Groq (rotating keys), then Workers AI,
+	// then Gemini. The whole answer is returned to Vapi at once.
+	const fastHosts: Array<() => Promise<string>> = [
+		async () => (await streamGroqWithRotation(getGroqApiKeys(env), prompt, VOICE_MAX_TOKENS, () => {})).text,
+		() => streamText(env.AI, prompt, VOICE_MAX_TOKENS, () => {}),
+	];
+
+	for (const host of fastHosts) {
+		try {
+			const answer = (await host()).trim();
+
+			if (answer) {
+				return answer;
+			}
+		} catch (error) {
+			console.warn(
+				"Voice answer host failed:",
+				(error instanceof Error ? error.message : String(error)).slice(0, 200),
+			);
+		}
+	}
+
 	try {
-		return await withGeminiKeyRotation(apiKeys, (apiKey) =>
+		return await withGeminiKeyRotation(getGeminiApiKeys(env), (apiKey) =>
 			requestVoiceAnswerWithRetry(apiKey, prompt),
 		);
 	} catch {
@@ -1009,6 +1034,8 @@ function lowercaseLeadingWord(value: string): string {
 function sanitizeVoiceAnswer(answer: string): string {
 	return formatTechnicalTermsForSpeech(
 		answer
+			.replace(/[\u2010\u2011]/g, "-")
+			.replace(/`/g, "")
 			.replace(/\s+/g, " ")
 			.replace(/^["']|["']$/g, "")
 			.trim(),
