@@ -8,6 +8,10 @@
 // resume is the source of truth for those), and any bullet that closely matches
 // one already kept is skipped.
 //
+// local-data/resume-claim-exclusions.json (optional) lists regular expressions
+// for claims that must not be imported; a matching bullet, or any bullet under
+// a matching heading, is dropped.
+//
 // Output goes to private/resume-variants/ (gitignored): one Markdown file per
 // source plus index.json, which prepare-resume-corpus.mjs reads. Visitors see
 // every resume source under the primary resume's title and link.
@@ -15,15 +19,24 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { matchesAny, readPatterns } from "./lib/content.mjs";
 
 const configPath = "local-data/resume-sources.json";
 const manifestPath = "sources/source-manifest.json";
+const exclusionsPath = "local-data/resume-claim-exclusions.json";
 const variantsDir = "private/resume-variants";
 const indexPath = `${variantsDir}/index.json`;
 const similarityThreshold = 0.8;
 
 // The primary resume is complete and current for these sections.
-const droppedSections = new Set(["education", "contact", "heading", "certifications"]);
+const droppedSections = new Set([
+	"education",
+	"contact",
+	"heading",
+	"certifications",
+	"skills",
+	"technical skills",
+]);
 
 // Shorter bullets are usually fragments of wrapped lines, and short text
 // outranks fuller primary-resume text in keyword search.
@@ -84,6 +97,7 @@ if (!primary?.path) {
 }
 
 const sources = JSON.parse(await readFile(configPath, "utf8"));
+const excludedClaims = await readPatterns(exclusionsPath);
 const keptBullets = [];
 
 for (const bullet of parseMarkdownBullets(await readFile(primary.path, "utf8"))) {
@@ -108,6 +122,7 @@ for (const source of sources) {
 
 	let keptCount = 0;
 	let skippedCount = 0;
+	let excludedCount = 0;
 	const lines = [];
 
 	for (const section of sections) {
@@ -124,6 +139,11 @@ for (const source of sources) {
 				const tokens = tokenSet(bullet);
 
 				if (tokens.size === 0 || bullet.split(" ").length < MIN_BULLET_WORDS) {
+					continue;
+				}
+
+				if (matchesAny(excludedClaims, `${entry.heading ?? ""}\n${bullet}`)) {
+					excludedCount += 1;
 					continue;
 				}
 
@@ -153,7 +173,7 @@ for (const source of sources) {
 		}
 	}
 
-	report.push({ path: source.path, kept: keptCount, skipped: skippedCount });
+	report.push({ path: source.path, kept: keptCount, skipped: skippedCount, excluded: excludedCount });
 
 	if (keptCount === 0) {
 		continue;
@@ -178,7 +198,7 @@ await writeFile(indexPath, `${JSON.stringify(variants, null, 2)}\n`, "utf8");
 const written = (await readdir(variantsDir)).filter((name) => name.endsWith(".md")).length;
 
 for (const row of report) {
-	console.log(`${String(row.kept).padStart(3)} kept, ${String(row.skipped).padStart(3)} skipped  ${row.path}`);
+	console.log(`${String(row.kept).padStart(3)} kept, ${String(row.skipped).padStart(3)} skipped, ${String(row.excluded).padStart(3)} excluded  ${row.path}`);
 }
 
 console.log(`Resume sources read: ${sources.length}`);

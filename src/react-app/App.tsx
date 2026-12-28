@@ -67,7 +67,7 @@ const starterSuggestions = [
 const suggestionCatalog = [
 	"What did you build at NoQuant Labs?",
 	"How did you run 60+ strategy backtests on Kubernetes?",
-	"What did you fix in Fluno's LangGraph workflows?",
+	"What did you build and fix at Fluno?",
 	"What did you build during your Integra internship?",
 	"How does BargeSense tell a backchannel from an interruption?",
 	"How did you benchmark BargeSense against Silero VAD?",
@@ -76,6 +76,7 @@ const suggestionCatalog = [
 	"How does Pramaan decide UPI disputes?",
 	"How does Pramaan guard against prompt injection?",
 	"How does your illiquid bond valuation engine work?",
+	"How does DeskPilot respond faster than a step-by-step loop?",
 	"How does Vero check facts across PDFs?",
 	"How does this AI Persona answer and book interviews?",
 	"Which project best shows your AI engineering skills?",

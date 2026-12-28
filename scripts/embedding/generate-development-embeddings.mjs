@@ -168,7 +168,9 @@ async function loadExistingVectors() {
 		);
 	}
 
-	return payload.vectors;
+	// Vectors of chunks that no longer exist are dropped, so they are not uploaded again.
+	const currentVectorIds = new Set(chunks.map((chunk) => chunk.vector_id));
+	return payload.vectors.filter((vector) => currentVectorIds.has(vector.id));
 }
 
 async function writeEmbeddingFile(vectorsToWrite) {

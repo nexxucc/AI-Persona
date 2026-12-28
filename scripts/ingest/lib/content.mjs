@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 
 export const DEFAULT_MAX_CHARS = 1200;
 
@@ -8,6 +10,17 @@ export function sha256(value) {
 
 export function createStableId(prefix, seed) {
 	return `${prefix}_${sha256(seed).slice(0, 24)}`;
+}
+
+// Optional JSON list of regular expressions; a missing file means no patterns.
+export async function readPatterns(path) {
+	return existsSync(path)
+		? JSON.parse(await readFile(path, "utf8")).map((pattern) => new RegExp(pattern, "i"))
+		: [];
+}
+
+export function matchesAny(patterns, text) {
+	return patterns.some((pattern) => pattern.test(text));
 }
 
 export function normaliseMarkdown(markdown) {

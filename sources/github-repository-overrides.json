@@ -22,7 +22,21 @@
       "status": "canonical",
       "priority": "high",
       "canonical_repository": null,
-      "notes": ""
+      "notes": "",
+      "corrections": [
+        {
+          "pattern": "- \\*\\*Groundedness 91\\.7%\\*\\*, \\*\\*hallucination rate 0%\\*\\*, adversarial/injection refusal \\*\\*100%\\*\\*\\.",
+          "replacement": "- **Groundedness 91.7%** and **hallucination rate 0%**, scored by matching known facts in each answer. No answer repeated a planted false claim in 3 adversarial questions: one prompt injection, one false employer and one invented project."
+        },
+        {
+          "pattern": "- \\*\\*Retrieval recall@5 88\\.9%\\*\\*; \\*\\*LLM fallback rate 0%\\*\\* \\(quota rotation \\+ thinking disabled\\)\\.",
+          "replacement": "- **Retrieval recall@5 88.9%** (8 of 9 factual questions)."
+        },
+        {
+          "pattern": "- Chat latency p50 \\*\\*3\\.4s\\*\\*; voice `answer_question` median \\*\\*~3\\.1s\\*\\*, `get_availability` \\*\\*~1s\\*\\*\\.",
+          "replacement": "- These scores come from Gemini answers. Groq now answers first, and a whole answer takes about 0.85 to 1.7 s on the server."
+        }
+      ]
     },
     "Assessment-Creator": {
       "status": "canonical",
@@ -106,7 +120,18 @@
       "status": "canonical",
       "priority": "high",
       "canonical_repository": null,
-      "notes": ""
+      "notes": "",
+      "corrections": [
+        {
+          "pattern": "LangChain, ",
+          "replacement": ""
+        }
+      ],
+      "topics": [
+        "faiss",
+        "rag",
+        "streamlit"
+      ]
     },
     "Fire-detection-using-YOLOv5": {
       "status": "active",
@@ -214,7 +239,13 @@
       "status": "canonical",
       "priority": "high",
       "canonical_repository": null,
-      "notes": ""
+      "notes": "",
+      "corrections": [
+        {
+          "pattern": "### Hindi vs Hinglish\\n[\\s\\S]*?(?=\\n## )",
+          "replacement": ""
+        }
+      ]
     },
     "yubi-challenge-illiquid-bonds": {
       "status": "canonical",
@@ -232,7 +263,8 @@
       "status": "canonical",
       "priority": "high",
       "canonical_repository": null,
-      "notes": ""
+      "notes": "",
+      "description": "AI risk manager for UPI disputes: seven-stage LangGraph workflow, VLM checks, calibrated scoring (0.878 cross-validated ROC-AUC on 216 cases with synthetic dispute labels), SHAP explanations"
     },
     "Vero": {
       "status": "canonical",
@@ -281,6 +313,13 @@
       "priority": "exclude_from_general_answers",
       "canonical_repository": null,
       "notes": "Empty repository."
+    },
+    "DeskPilot": {
+      "status": "canonical",
+      "priority": "high",
+      "canonical_repository": null,
+      "notes": "",
+      "description": "Voice-driven computer-use agent that looks, listens, thinks and acts at the same time. Median delay of 1.01 s in the browser, against 1.46 s for a tuned sequential loop and 1.94 s for a basic one with the same model."
     }
   }
 }

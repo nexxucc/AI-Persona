@@ -44,6 +44,8 @@
     "preview": "npm run build && vite preview",
     "check:content": "node scripts/validate-content-standards.mjs",
     "test:ingestion": "node --test scripts/ingest/lib/*.test.mjs",
+    "test:chat": "node --test src/worker/chat/*.test.mjs",
+    "test:retrieval": "node --test src/worker/retrieval/*.test.mjs",
     "ingest:resume:preview": "node scripts/ingest/prepare-resume-corpus.mjs",
     "ingest:github:preview": "node scripts/ingest/prepare-github-corpus.mjs",
     "ingest:corpus:prepare-sql": "node scripts/ingest/prepare-development-corpus-sql.mjs",
@@ -51,6 +53,7 @@
     "vector:chunks:export": "node scripts/embedding/export-development-chunks.mjs",
     "vector:embeddings:generate": "node scripts/embedding/generate-development-embeddings.mjs",
     "vector:upsert:dev": "node scripts/embedding/upsert-development-vectors.mjs",
+    "vector:stale:delete": "node scripts/embedding/delete-stale-vectors.mjs",
     "vector:semantic:smoke": "node scripts/embedding/smoke-vector-search.mjs",
     "chat:smoke": "node scripts/chat/smoke-grounded-chat.mjs",
     "eval:chat": "node scripts/eval/run-chat-eval.mjs"

@@ -42,7 +42,7 @@ export const goldenSet = [
 		id: "proj-nlp",
 		type: "factual",
 		question: "What tech stack does the NLP Research Assistant use?",
-		expectAnyFact: ["langchain", "faiss", "rag", "huggingface", "transformer"],
+		expectAnyFact: ["faiss", "bm25", "rag", "huggingface", "transformer"],
 		expectSource: "nlp-research-assistant",
 	},
 	{

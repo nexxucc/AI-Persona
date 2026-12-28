@@ -2,6 +2,8 @@ import { getGeminiApiKeys, isGeminiQuotaError, withGeminiKeyRotation } from "../
 import { getGroqApiKeys, streamGroqWithRotation } from "../ai/groq";
 import { streamText } from "../ai/workersAi";
 import { bookCalendarEvent, getAvailability } from "../calendar/googleCalendar";
+import { FACT_RULES, RESUME_LINK_ANSWER, asksAboutResumeFile } from "../chat/factRules";
+import { findRepositories } from "../chat/topics";
 import { retrieveHybridEvidence } from "../retrieval/hybridRetrieval";
 import type { AvailabilitySlot } from "../calendar/types";
 import type { EvidenceResult, EvidenceSourceType } from "../retrieval/types";
@@ -113,6 +115,10 @@ async function answerQuestion(
 		return "I need a question to answer.";
 	}
 
+	if (asksAboutResumeFile(question)) {
+		return RESUME_LINK_ANSWER;
+	}
+
 	const evidence = await retrieveVoiceEvidence(env, question);
 	const generationQuestion = buildVoiceGenerationQuestion(question);
 
@@ -166,6 +172,8 @@ async function requestVoiceAnswer(
 		"",
 		"Evidence:",
 		evidenceText,
+		"",
+		FACT_RULES,
 	].join("\n");
 
 	// Fastest host first, as in chat: Groq (rotating keys), then Workers AI,
@@ -297,7 +305,8 @@ function isUsableVoiceAnswer(answer: string | null): answer is string {
 
 	const normalized = answer.replace(/\s+/g, " ").trim();
 
-	if (normalized.length < 80) {
+	// Short answers such as "No, it runs on llama.cpp." are complete answers.
+	if (normalized.length < 12) {
 		return false;
 	}
 
@@ -391,6 +400,7 @@ async function retrieveVoiceEvidence(
 		buildVoiceRetrievalQuery(question),
 		{
 			finalLimit: isProjectQuestion(normalizedQuestion) || isCommitHistoryQuestion(normalizedQuestion) ? 10 : 8,
+			repositoryHints: findRepositories(question),
 		},
 	);
 
@@ -851,6 +861,12 @@ function createVoiceEvidenceFallback(
 	}
 
 	const highlights = selectVoiceEvidenceHighlights(evidence, 4);
+
+	if (!isRoleFitOrBackgroundQuestion(normalizedQuestion)) {
+		return highlights.length > 0
+			? `I could not put together a full answer, but the closest evidence says: ${ensureSentence(highlights[0])}`
+			: "I found some relevant evidence for this, but I cannot answer it reliably right now.";
+	}
 
 	if (highlights.length >= 2) {
 		return [

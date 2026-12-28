@@ -76,7 +76,9 @@ export async function searchExactEvidence(
 		commitSha: row.commit_sha,
 		publicUrl: row.public_url,
 		content: row.content,
-		score: row.score,
+		// SQLite's bm25() is lower (more negative) for better matches. Everything
+		// downstream ranks higher scores first, so flip the sign here.
+		score: -row.score,
 		retrievalMode: "exact",
 		metadata: parseMetadata(row.metadata),
 	}));

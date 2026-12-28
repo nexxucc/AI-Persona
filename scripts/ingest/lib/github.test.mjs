@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+	applyCorrections,
+	applyRepositoryOverride,
 	classifyEvidenceSourceType,
 	createCommitHistoryMarkdown,
 	createRepositoryEvidenceSummaryMarkdown,
@@ -10,7 +12,10 @@ import {
 	isEvidencePath,
 	isLowSignalRepository,
 	isSelectedSourcePath,
+	redactCommits,
+	redactTreeEntries,
 	selectEvidenceTreeEntries,
+	shouldIngestRepository,
 } from "./github.mjs";
 
 const repository = {
@@ -234,4 +239,41 @@ test("createSourceDocument produces stable document identity", () => {
 	assert.equal(document.metadata.language, "TypeScript");
 	assert.match(document.id, /^document_/);
 	assert.match(document.content_hash, /^[a-f0-9]{64}$/);
+});
+
+test("forks are ingested only when curated", () => {
+	assert.equal(shouldIngestRepository({ name: "Tacit", fork: false }), true);
+	assert.equal(shouldIngestRepository({ name: "goose", fork: true }), false);
+	assert.equal(shouldIngestRepository({ name: "mandi-rows", fork: true }, { status: "duplicate" }), true);
+});
+
+test("a curated description replaces the GitHub description", () => {
+	assert.equal(applyRepositoryOverride(repository, { description: "Corrected" }).description, "Corrected");
+	assert.equal(applyRepositoryOverride(repository, { status: "active" }).description, repository.description);
+	assert.deepEqual(applyRepositoryOverride(repository, { topics: ["rag"] }).topics, ["rag"]);
+});
+
+test("curated corrections rewrite or remove matching text", () => {
+	const override = {
+		corrections: [
+			{ pattern: "p50 9s", replacement: "costs $1" },
+			{ pattern: "### Old\\n[\\s\\S]*?(?=\\n## )", replacement: "" },
+		],
+	};
+
+	assert.equal(applyCorrections("p50 9s\n### Old\nwrong\n## Next", override), "costs $1\n\n## Next");
+	assert.equal(applyCorrections("p50 9s"), "p50 9s");
+});
+
+test("redaction drops matching files and commits", () => {
+	const patterns = [/private-notes/i];
+	const commits = [
+		{ commit: { message: "Add private-notes" } },
+		{ commit: { message: "Add search" }, files: [{ filename: "private-notes.md" }, { filename: "search.ts" }] },
+	];
+
+	assert.deepEqual(redactTreeEntries([{ path: "private-notes.md" }, { path: "a.md" }], patterns), [{ path: "a.md" }]);
+	assert.deepEqual(redactCommits(commits, patterns), [
+		{ commit: { message: "Add search" }, files: [{ filename: "search.ts" }] },
+	]);
 });

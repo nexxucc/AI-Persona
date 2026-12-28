@@ -7,80 +7,103 @@
 * LinkedIn: https://www.linkedin.com/in/vanshjain05
 * GitHub: https://github.com/nexxucc
 * Portfolio: https://vansh.runs-on.dev
-* Location: Bangalore, India
+* Location: Bengaluru, India
 
 ## Experience
 
 ### NoQuant Labs — AI Engineer
 
 * Duration: August 2026 - December 2026
-* Built an NLP-based screener for 14 financial instruments and a backtesting suite where AWS Bedrock models turn natural-language trading strategies into rules, so users can test ideas without writing code.
-* Ran 60+ strategies over 20+ years of market data in AWS S3 as parallel Kubernetes Jobs and compared performance metrics, cutting latency and cost with prompt caching and token budgeting. Shipped in agile iterations with code review.
+* Built a backtesting suite where AWS Bedrock models turn written trading strategies into executable rules, so an idea can be tested without coding it first. Added an NLP screener that filters 14 financial instruments by plain-English criteria.
+* Used prompt caching and token budgets on the model calls, and ran backtests as parallel Kubernetes Jobs, testing 60+ strategies on 20+ years of market data in AWS S3.
 
 ### Fluno — Founding Engineer
 
 * Location: Remote
 * Duration: May 2026 - July 2026
-* Triaged reliability issues in LangGraph conversational workflows, evaluating multi-turn behaviour across 10 scenarios with logs and state-transition analysis to find 3+ failures: routing errors, hallucinated slot values and fallbacks.
-* Fixed each issue and re-ran the scenarios as regression checks to confirm the fix, working in agile iterations.
+* With my tech lead, built a booking agent in LangGraph for a hotel chain. It uses LLM intent detection and slot extraction to remember what guests reveal over several messages, then suggests and books rooms.
+* Used trace logs and state-transition analysis to find 10 failing multi-turn scenarios, with faults like wrong tool calls, hallucinated slot values and bad fallbacks, then fixed all 10 and re-ran them as regression tests.
 
 ### Integra Global Solutions — ML Development Intern
 
 * Location: Remote
 * Duration: June 2025 - July 2025
-* Built a React Native app with OCR extraction and human review for a booking, check-in/out and billing workflow, cutting manual entry from about 8 to under 2 fields with roughly 3x fewer corrections.
-* Resolved unreliable Firebase sync with offline caching, cutting failures from 30+ to under 5 per week. Shipped iterative releases with Git, acting on bug reports.
+* Built booking, check-in/out and billing modules in React Native, using OCR extraction to fill in fields, human review as a fallback, and offline caching for Firebase real-time sync.
+* Cut typed fields from about 8 to under 2, corrections to about a third, and weekly sync failures from 30+ to under 5.
 
 ## Projects
 
-### BargeSense — Hinglish Barge-in Detection
-
-* Technologies: Python, PyTorch, torchaudio, WhisperX, Silero VAD, Gradio
-* Repository: https://github.com/nexxucc/bargesense
-* Live demo: https://bargesense.vansh.runs-on.dev
-* Voice agents stop at any caller sound. Trained a lightweight CNN on log-mel features that labels caller audio during agent speech as a backchannel ("haan", "hmm"), so the agent continues, or an interruption ("nahi, ruko"), so it yields.
-* Trained on clips from open Hindi and Hinglish speech datasets, simulating calls with 8 kHz resampling and noise.
-* Benchmarked against Silero VAD on false-stop rate, missed-interruption rate and latency.
-
-### Tacit — Voice Knowledge Versioning
-
-* Technologies: Python, FastAPI, PostgreSQL, Docker, GitHub Actions, vLLM
-* Repository: https://github.com/nexxucc/Tacit
-* Live demo: https://tacit.vansh.runs-on.dev
-* Built a system that turns maintainers' spoken explanations into reviewed knowledge linked to Git commits, using Prisma transcription and a self-hosted 30B model on vLLM, retrievable via CLI and MCP with immutable revisions.
-* Verified it with 837 pytest tests, including PostgreSQL integration and adversarial suites, in a GitHub Actions CI pipeline with Ruff and strict mypy, plus LLM-as-judge evaluation of 30 held-out scenarios.
-
 ### AI Persona — Voice and Chat Interview Agent
 
-* Technologies: TypeScript, Cloudflare Workers, D1, Vectorize, Gemini
+* Technologies: React 19, TypeScript, Cloudflare Workers, D1, Vectorize, Groq, Gemini, Vapi
 * Repository: https://github.com/nexxucc/AI-Persona
 * Live demo: https://ai-persona.vansh.runs-on.dev
-* Deployed a full-stack voice and chat agent that answers from a knowledge base with keyword and semantic retrieval and schedules interviews through Google Calendar tool calls.
+* Full-stack site that answers follow-up questions a resume cannot. A React chat page calls a Cloudflare Workers API that runs RAG over the resume and 30+ repositories, using embeddings and SQL full-text search in D1.
+* One model writes each answer: gpt-oss-120b on Groq (Qwen as the backup there), with Llama 3.3 70B on Workers AI and then Gemini as fallbacks when it is unavailable. Gemini also makes the embeddings. A whole answer takes about 0.85 to 1.7 s on the server.
+* A voice agent books interviews through Google Calendar tool calls. In a 12-question evaluation, search found the right source for 8 of 9 factual questions, and the answers repeated none of the 3 planted false claims.
+
+### Illiquid Bonds — Daily Valuation Engine for Rarely Traded Debt
+
+* Technologies: Rust, Python, Kalman filters, LightGBM
+* Repository: https://github.com/nexxucc/yubi-challenge-illiquid-bonds
+* Live demo: https://illiquid-bonds.vansh.runs-on.dev
+* Most Indian corporate bonds do not trade on a given day, yet holders need a daily value. Fitted Kalman filters and LightGBM trees in Python, then built a Rust engine with no external libraries that prices each bond with a calibrated 90% range.
+* Using earlier trades only, the range held 90.2% of 76,697 actual daily yields. Average error was 12% lower than reusing a bond's last spread over government yields, and 29% lower on 1,919 cases with recent trades hidden.
+
+### DeskPilot — Real-Time Voice Control for the Linux Desktop
+
+* Technologies: Python, asyncio, Qwen, on-device speech recognition
+* Repository: https://github.com/nexxucc/DeskPilot
+* Live demo: https://deskpilot.vansh.runs-on.dev
+* Voice agents that control a computer feel slow because each step waits for the one before it. DeskPilot captures the screen, recognizes speech on-device, streams model calls and clicks in concurrent loops, so model calls can start mid-sentence.
+* Median time from end of speech to browser action was 1.01 s (11 of 12 correct), against 1.46 s (11 of 12) for a tuned sequential loop on the same model and 1.94 s (12 of 12) for a basic one.
+
+### Tacit — Reviewed Project Knowledge for Coding Agents
+
+* Technologies: Python, FastAPI, PostgreSQL, Docker, MCP, llama.cpp, GitHub Actions
+* Repository: https://github.com/nexxucc/Tacit
+* Live demo: https://tacit.vansh.runs-on.dev
+* Coding agents break rules that exist only in maintainers' heads. Built a backend where a self-hosted 30B LLM on llama.cpp drafts rules from speech transcripts, maintainers approve them, and agents read them over MCP.
+* A coding agent using Tacit got 30 of 30 synthetic cases right, and 837 tests pass in GitHub Actions CI.
+
+### BargeSense — Interruption Detection for Hindi Voice Agents
+
+* Technologies: Python, PyTorch, torchaudio, WhisperX, Silero VAD, ONNX
+* Repository: https://github.com/nexxucc/bargesense
+* Live demo: https://bargesense.vansh.runs-on.dev
+* Voice agents often stop talking at a passing "haan" or "hmm". Trained a small CNN to tell these backchannels from real interruptions, on speech labelled with WhisperX timestamps and simulated 8 kHz phone calls with noise.
+* On 1,055 simulated phone clips from unseen speakers, false stops fell to 17% from 38% for Silero VAD at the same 500 ms wait (F1 0.90 against 0.85). The trade-off: missed interruptions rose from 3.4% to 7.0%.
 
 ### Pramaan — UPI Dispute Resolution (Razorpay AI Buildathon)
 
 * Technologies: Python, FastAPI, LangGraph, scikit-learn, SHAP
 * Repository: https://github.com/nexxucc/Pramaan
 * Live API: https://pramaan.vansh.runs-on.dev/docs
-* Built a seven-stage workflow that decides UPI disputes from transaction and delivery evidence, routing each case to automatic resolution, human review or more evidence, with calibrated 0.91 ROC-AUC scoring and SHAP explanations.
-* Controlled LLM risk by quarantining untrusted free text behind a typed schema against prompt injection, validating every LLM citation against real evidence, and keeping an audit trail with human approval for risky cases.
+* Built a seven-stage workflow that weighs transaction and delivery evidence and routes each UPI dispute to automatic resolution, human review or more evidence, with SHAP explanations and a calibrated scorer at 0.878 cross-validated ROC-AUC on 216 cases with synthetic dispute labels.
+* Quarantined untrusted text behind a typed schema against prompt injection, checked every LLM citation against real evidence, and kept an audit trail with human approval for risky cases.
 
 ## Technical Skills
 
-* Languages: Java, Python, C++, SQL, TypeScript, JavaScript, Bash
-* Software Engineering: Full software lifecycle, OOP, unit and integration testing, PyTest, REST APIs, Git branching and pull requests, code review, Agile, JIRA
-* CI/CD and Cloud: GitHub Actions, Docker, Kubernetes, Terraform, AWS Lambda, ECS, S3, RDS, Bedrock, CloudWatch, Azure, Linux/Unix
-* Frameworks and Databases: FastAPI, React, Next.js, Node.js, PostgreSQL, MongoDB, SQLite, Firebase
-* Speech and Audio: torchaudio, WhisperX, Silero VAD, log-mel features, speech-to-text, voice agents
-* AI/ML: scikit-learn, PyTorch, SHAP, LangChain, LangGraph, RAG, LLM evaluation, prompt injection mitigation
-* Data and Tools: pandas, NumPy, Excel, Power BI, Git, GitHub
-* CS Fundamentals: Data Structures and Algorithms, Operating Systems, DBMS, Computer Networks
+* Languages: Python, TypeScript, JavaScript, Rust, Java, C++, SQL, Bash
+* AI and ML: PyTorch, scikit-learn, LightGBM, pandas, NumPy, LangGraph, LangChain, RAG, MCP, LLM evaluation, ONNX
+* Backend and Web: FastAPI, Node.js, REST APIs, React, React Native, Next.js, HTML, CSS, PostgreSQL, MongoDB, Firebase
+* Cloud and DevOps: AWS (S3, Bedrock), Docker, Kubernetes, GitHub Actions, CI/CD, Cloudflare Workers, Linux, Git
+* Fundamentals: Data Structures and Algorithms, Operating Systems, DBMS, Computer Networks, PyTest
 
 ## Achievements
 
-* Paytm Ideathon 2026 — Winner; identified UPI app friction points and built working prototypes (https://upi-pulse-and-planner.lovable.app).
-* Open Source — Merged PR #38 to mandi-rows: market-state validator with 57 mappings and a mismatch flag (https://github.com/agam1000/mandi-rows/commit/c3d0c9f93f6c8138e6239be197833e20322d8708).
-* Scribble Pad Hackathon — Third prize; built a JavaScript Othello game with a playable computer opponent (https://othello.vansh.runs-on.dev).
+### Open Source Contributions
+
+* sherpa-onnx (speech toolkit, 16k+ stars): fixed unreleased code that could crash when voice detection was started from Rust, by adding the missing config fields and a test. Merged: https://github.com/k2-fsa/sherpa-onnx/pull/4592
+* localdive (desktop assistant): added browser control in Python through Playwright MCP, with approval for risky clicks. Merged: https://github.com/EschatiaLabs/localdive/pull/341
+* sysknife: JSON output. Merged: https://github.com/lacs-project/sysknife/pull/966
+* DeskDive: crash fix. Merged: https://github.com/lymvista/DeskDive/pull/298
+* mandi-rows: market-state validator with 57 mappings. Merged.
+
+### Awards and Clubs
+
+* Winner, Paytm Ideathon 2026: found where people get stuck in UPI apps and built working prototypes (https://upi-pulse-and-planner.lovable.app).
+* Third prize, Scribble Pad Hackathon: built a JavaScript Othello game with a playable computer opponent (https://othello.vansh.runs-on.dev).
 * Tech Member, GDG VIT Chennai, 2023-2025.
 * Member, Projects Department, Robotics Club, 2024-2026.
 

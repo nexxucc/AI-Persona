@@ -4,6 +4,7 @@ import {
 	DEFAULT_MAX_CHARS,
 	chunkMarkdown,
 	createStableId,
+	matchesAny,
 	normaliseMarkdown,
 	sha256,
 } from "./content.mjs";
@@ -587,6 +588,44 @@ export function getRepositoryOverride(repository, overrides = {}) {
 		overrides.repositories?.[repository.full_name] ??
 		null
 	);
+}
+
+// Forks hold other people's work, so they are indexed only when curated.
+export function shouldIngestRepository(repository, override = null) {
+	return !repository.fork || override !== null;
+}
+
+// A curated description or topic list replaces the one on GitHub, for corrections.
+export function applyRepositoryOverride(repository, override = null) {
+	return {
+		...repository,
+		description: override?.description ?? repository.description,
+		topics: override?.topics ?? repository.topics,
+	};
+}
+
+// Curated corrections fix outdated or unsupported statements in a repository's
+// text before it is indexed. Patterns are regular expressions.
+export function applyCorrections(content, override = null) {
+	return (override?.corrections ?? []).reduce(
+		(text, { pattern, replacement }) => text.replace(new RegExp(pattern, "g"), () => replacement),
+		content,
+	);
+}
+
+// Leave out files and commits that match a private redaction pattern.
+export function redactTreeEntries(treeEntries, patterns) {
+	return treeEntries.filter((entry) => !matchesAny(patterns, entry.path ?? ""));
+}
+
+export function redactCommits(commits, patterns) {
+	return commits
+		.filter((commit) => !matchesAny(patterns, commit.commit?.message ?? ""))
+		.map((commit) =>
+			Array.isArray(commit.files)
+				? { ...commit, files: commit.files.filter((file) => !matchesAny(patterns, file.filename ?? "")) }
+				: commit,
+		);
 }
 
 export function isLowSignalRepository(repository, override = null) {

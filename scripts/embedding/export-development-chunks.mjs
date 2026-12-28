@@ -7,6 +7,10 @@ const execFileAsync = promisify(execFile);
 
 const outputPath = "local-data/generated/development-chunks.json";
 
+// Chunks come from the dev database unless CORPUS_ENV=production.
+const useProduction = process.env.CORPUS_ENV === "production";
+const databaseName = useProduction ? "persona-db-prod" : "persona-db-dev";
+
 const query = `
 SELECT
 	id,
@@ -29,10 +33,9 @@ const { stdout } = await execFileAsync(
 		"wrangler",
 		"d1",
 		"execute",
-		"persona-db-dev",
+		databaseName,
 		"--remote",
-		"--env",
-		"development",
+		...(useProduction ? [] : ["--env", "development"]),
 		"--json",
 		"--command",
 		query,
@@ -46,7 +49,7 @@ const parsed = JSON.parse(stdout);
 const rows = parsed[0]?.results ?? [];
 
 if (!Array.isArray(rows) || rows.length === 0) {
-	throw new Error("No source chunks were returned from persona-db-dev.");
+	throw new Error(`No source chunks were returned from ${databaseName}.`);
 }
 
 const chunks = rows.map((row) => ({
@@ -65,5 +68,5 @@ const chunks = rows.map((row) => ({
 await mkdir(dirname(outputPath), { recursive: true });
 await writeFile(outputPath, `${JSON.stringify(chunks, null, 2)}\n`, "utf8");
 
-console.log(`Development chunks exported: ${chunks.length}`);
+console.log(`Chunks exported from ${databaseName}: ${chunks.length}`);
 console.log(`Output written to: ${outputPath}`);

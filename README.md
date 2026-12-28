@@ -46,7 +46,7 @@ flowchart TD
     Calendar --> GCal[Google Calendar API\nfree/busy + event + Meet]
 
     Ingest[Ingestion pipeline\nresume + GitHub] --> D1
-    Ingest --> Vector[(Vectorize index\n1,950 vectors · 768d)]
+    Ingest --> Vector[(Vectorize index\n2,049 vectors · 768d)]
     Semantic --> Vector
 ```
 
@@ -67,17 +67,17 @@ flowchart TD
 
 ## RAG corpus
 
-Indexed from my resume and **all public GitHub repos** (`nexxucc`), with a curation overlay (`sources/github-repository-overrides.json`) that promotes canonical projects and excludes toy/duplicate repos:
+Indexed from my resume and **all public GitHub repos** (`nexxucc`), with a curation overlay (`sources/github-repository-overrides.json`) that promotes canonical projects, corrects outdated descriptions and excludes toy/duplicate repos. Forks are indexed only when they have an overlay entry:
 
 | Source type | Chunks |
 | --- | --- |
-| github_readme | 541 |
-| github_document | 478 |
-| github_manifest | 364 |
-| github_repository | 334 |
-| resume | 198 |
-| github_commit | 105 |
-| **Total** | **2,020 chunks** |
+| github_document | 558 |
+| github_readme | 550 |
+| github_manifest | 365 |
+| github_repository | 347 |
+| resume | 118 |
+| github_commit | 111 |
+| **Total** | **2,049 chunks** |
 
 ## Setup
 
@@ -109,9 +109,10 @@ npx wrangler d1 execute persona-db-prod --remote \
 # Each full import writes about 25,000 rows (the full-text index adds rows per
 # chunk). The Workers Free plan allows 100,000 written rows a day per account,
 # so plan on at most three or four imports a day across both databases.
-npm run vector:chunks:export
+npm run vector:chunks:export      # dev database; CORPUS_ENV=production exports production
 npm run vector:embeddings:generate
 npm run vector:upsert:dev
+npm run vector:stale:delete       # removes vectors of chunks that no longer exist
 
 # 5. Run / deploy
 npm run dev                                              # local
@@ -135,9 +136,9 @@ Measured token usage; Gemini priced at paid `gemini-2.5-flash` rates ($0.30 / 1M
 
 Measured on the live worker with a 12-item golden Q&A set ([`scripts/eval/`](scripts/eval/)):
 
-- **Groundedness 91.7%**, **hallucination rate 0%**, adversarial/injection refusal **100%**.
-- **Retrieval recall@5 88.9%**; **LLM fallback rate 0%** (quota rotation + thinking disabled).
-- Chat latency p50 **3.4s**; voice `answer_question` median **~3.1s**, `get_availability` **~1s**.
+- **Groundedness 91.7%** and **hallucination rate 0%**, scored by matching known facts in each answer. No answer repeated a planted false claim in 3 adversarial questions: one prompt injection, one false employer and one invented project.
+- **Retrieval recall@5 88.9%** (8 of 9 factual questions).
+- These scores come from Gemini answers. Groq now answers first, and a whole answer takes about 0.85 to 1.7 s on the server.
 - Booking task completion **3/3**, each with a Google Meet link + emailed invite.
 
 ## Repository layout

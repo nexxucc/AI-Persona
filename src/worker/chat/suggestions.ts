@@ -54,6 +54,10 @@ export async function generateFollowUpSuggestions(
 ): Promise<SuggestionResult> {
 	const exploreCandidates = pickExploreCandidates(input.state, input.currentTopics);
 	const fallback = buildFallbackSuggestions(input, exploreCandidates);
+	const knownText = [
+		...[...input.evidence, ...input.bridgeEvidence].flatMap((item) => [item.title, item.repositoryName ?? "", item.content]),
+		...TOPICS.flatMap((topic) => [topic.label, topic.summary, topic.question, ...topic.aliases]),
+	].join(" ");
 
 	try {
 		const prompt = buildSuggestionPrompt(input, exploreCandidates);
@@ -61,7 +65,7 @@ export async function generateFollowUpSuggestions(
 		const cleaned = cleanSuggestions(
 			[generated.deeper, generated.bridge, generated.explore],
 			input.state.askedQuestions,
-		);
+		).filter((suggestion) => mentionsOnlyKnownNames(suggestion, knownText));
 
 		return {
 			suggestions: mergeUnique(cleaned, fallback),
@@ -71,6 +75,15 @@ export async function generateFollowUpSuggestions(
 		console.warn("Follow-up suggestions used the local fallback:", describeError(error));
 		return { suggestions: fallback.slice(0, 3), intent: null };
 	}
+}
+
+// Names and numbers in a suggestion must come from the evidence or the topic
+// list, so a name the visitor made up is never offered back as a real project.
+export function mentionsOnlyKnownNames(suggestion: string, knownText: string): boolean {
+	const known = normalise(knownText);
+	const names = suggestion.split(/\s+/).slice(1).filter((word) => /[A-Z0-9]/.test(word));
+
+	return names.every((name) => known.includes(normalise(name.replace(/['\u2019]s\b/g, ""))));
 }
 
 function pickExploreCandidates(state: ConversationState, currentTopics: string[]): Topic[] {

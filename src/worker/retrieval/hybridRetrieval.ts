@@ -112,10 +112,17 @@ export async function retrieveHybridEvidence(
 				lowerQuery.includes((result.repositoryName ?? "").toLowerCase()))),
 	);
 
-	const mentionedRepositoryNames = getMentionedRepositoryNames(
-		curatedResults,
-		normalizedQuery,
-	);
+	// A question can point at a repository without its name ("what did you build
+	// with n8n?"), so repositories the caller recognised count as mentioned too,
+	// as long as the corpus holds them.
+	const prefetched = await prefetchedRepositoryEvidence;
+	const mentionedRepositoryNames = getMentionedRepositoryNames(curatedResults, normalizedQuery);
+
+	for (const result of prefetched ?? []) {
+		if (result.repositoryName) {
+			mentionedRepositoryNames.add(result.repositoryName);
+		}
+	}
 
 	const commitHistoryQuery = isCommitHistoryQuery(normalizedQuery);
 
@@ -134,7 +141,6 @@ export async function retrieveHybridEvidence(
 		const lower = (set: Set<string>) => [...set].map((name) => name.toLowerCase()).sort().join("|");
 		return lower(left) === lower(right);
 	};
-	const prefetched = await prefetchedRepositoryEvidence;
 	const repositoryExpansionResults =
 		mentionedRepositoryNames.size === 0
 			? []
@@ -170,6 +176,7 @@ export async function retrieveHybridEvidence(
 		repositoryQuestion,
 		broadGeneralQuery,
 		normalizedQuery,
+		mentionedRepositoryNames,
 	);
 
 	// Commit-history questions must lead with the actual commit evidence, which
@@ -425,7 +432,7 @@ function extractMeaningfulTerms(query: string): string[] {
 		.split(/[^a-z0-9]+/i)
 		.map((term) => term.trim().toLowerCase())
 		.flatMap((term) => FTS_SYNONYMS.get(term) ?? [term])
-		.filter((term) => term.length >= 4)
+		.filter((term) => term.length >= 4 || /^\d{2,}$/.test(term))
 		.filter(
 			(term) =>
 				![
@@ -610,7 +617,10 @@ function sourcePriority(sourceType: EvidenceResult["sourceType"]): number {
 }
 
 function combineScores(exactScore: number, semanticScore: number): number {
-	return normalizeScore(semanticScore) + 1 / (1 + Math.abs(exactScore));
+	// A stronger keyword match adds a larger bonus, always below 1.
+	const exact = Math.max(normalizeScore(exactScore), 0);
+
+	return normalizeScore(semanticScore) + exact / (1 + exact);
 }
 
 function normalizeScore(score: number): number {
@@ -1095,6 +1105,7 @@ function dedupeEvidenceForDisplay(
 	projectQuery: boolean,
 	broadQuery: boolean,
 	query: string,
+	mentionedRepositoryNames: Set<string>,
 ): EvidenceResult[] {
 	const selected: EvidenceResult[] = [];
 	const seenChunks = new Set<string>();
@@ -1121,12 +1132,15 @@ function dedupeEvidenceForDisplay(
 			continue;
 		}
 
-		// At most two chunks per document (a README's overview and the section
-		// that answers the question), except the resume, where each role,
-		// project and section is its own chunk of the same document.
+		// At most two chunks per document, or three from the README of a project
+		// the question names (its overview and the sections that answer the
+		// question). The resume is exempt: each role, project and section is its
+		// own chunk of the same document.
 		const documentCount = documentCounts.get(result.documentId) ?? 0;
+		const documentLimit =
+			result.sourceType === "github_readme" && mentionedRepositoryNames.has(result.repositoryName ?? "") ? 3 : 2;
 
-		if (result.sourceType !== "resume" && documentCount >= 2) {
+		if (result.sourceType !== "resume" && documentCount >= documentLimit) {
 			continue;
 		}
 
@@ -1140,7 +1154,7 @@ function dedupeEvidenceForDisplay(
 
 		if (projectQuery && result.repositoryName) {
 			const repositoryCount = repositoryCounts.get(result.repositoryName) ?? 0;
-			const repositoryLimit = getRepositoryEvidenceLimit(query, result.repositoryName);
+			const repositoryLimit = mentionedRepositoryNames.has(result.repositoryName) ? 5 : 1;
 
 			if (repositoryCount >= repositoryLimit) {
 				continue;
@@ -1155,14 +1169,6 @@ function dedupeEvidenceForDisplay(
 	}
 
 	return selected;
-}
-
-function getRepositoryEvidenceLimit(query: string, repositoryName: string | null): number {
-	if (!repositoryName) {
-		return 1;
-	}
-
-	return isRepositoryExplicitlyMentioned(query, repositoryName) ? 5 : 1;
 }
 
 function isRepositoryExplicitlyMentioned(query: string, repositoryName: string): boolean {

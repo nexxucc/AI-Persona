@@ -215,10 +215,18 @@ export function advanceConversationState(
  * Intern at Integra". Used for searching only, never shown or answered.
  */
 export function buildRetrievalQuery(resolvedQuestion: string): string {
-	const expansions = findTopics(resolvedQuestion)
-		.map((id) => getTopic(id))
+	const topics = findTopics(resolvedQuestion).map((id) => getTopic(id));
+	const isSkill = (kind?: string) => kind === "skill" || kind === "theme";
+	// "What experience do you have with voice AI?" asks about the skill. Listing
+	// the employers instead would crowd out the work that answers it.
+	const asksSkillExperience =
+		topics.some((topic) => topic?.id === "experience") && topics.some((topic) => isSkill(topic?.kind));
+	const expansions = topics
 		// Projects are found by their name; their summary would only add generic words.
-		.filter((topic) => topic && !topic.repository && topic.kind !== "skill" && topic.kind !== "theme")
+		.filter((topic) => topic && !topic.repository)
+		.filter((topic) =>
+			asksSkillExperience ? topic!.id !== "experience" : !isSkill(topic!.kind),
+		)
 		.slice(0, 2)
 		.map((topic) => `${topic!.label}: ${topic!.summary}`);
 

@@ -1,3 +1,4 @@
+import { FACT_RULES, RESUME_LINK_ANSWER, asksAboutResumeFile } from "./factRules";
 import { isGeminiQuotaError, withGeminiKeyRotation } from "../ai/geminiKeys";
 import { streamGroqWithRotation } from "../ai/groq";
 import { FAST_MODEL, streamText } from "../ai/workersAi";
@@ -41,7 +42,8 @@ type GeminiPayload = {
 
 const MAX_EVIDENCE_ITEMS = 8;
 const MAX_ANSWER_TOKENS = 600;
-const MAX_EVIDENCE_CHARS = 750;
+// Chunks hold at most 1,200 characters; cutting them loses table rows and results.
+const MAX_EVIDENCE_CHARS = 1200;
 const MAX_GENERATION_ATTEMPTS = 2;
 const BASE_RETRY_DELAY_MS = 2500;
 // A hung request moves on to the next model instead of stalling the visitor.
@@ -61,6 +63,11 @@ export async function streamGroundedAnswer(
 	earlierQuestions: string[],
 	onText: (text: string) => void,
 ): Promise<GroundedAnswer> {
+	if (asksAboutResumeFile(question)) {
+		onText(RESUME_LINK_ANSWER);
+		return { answer: RESUME_LINK_ANSWER, supported: true, citations: [], model: "fixed-reply" };
+	}
+
 	const selectedEvidence = evidence.slice(0, MAX_EVIDENCE_ITEMS);
 
 	if (selectedEvidence.length === 0) {
@@ -330,6 +337,7 @@ function buildGroundedPrompt(
 		"",
 		"Retrieved evidence:",
 		...evidence.map(formatEvidenceItem),
+		FACT_RULES,
 	]
 		.filter(Boolean)
 		.join("\n");

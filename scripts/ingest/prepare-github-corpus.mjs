@@ -1,6 +1,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { readPatterns } from "./lib/content.mjs";
 import {
+	applyCorrections,
+	applyRepositoryOverride,
 	classifyEvidenceSourceType,
 	createChunksForDocument,
 	createCommitHistoryMarkdown,
@@ -17,17 +20,22 @@ import {
 	getGitHubToken,
 	getRepositoryOverride,
 	isLowSignalRepository,
+	redactCommits,
+	redactTreeEntries,
 	selectEvidenceTreeEntries,
+	shouldIngestRepository,
 } from "./lib/github.mjs";
 
 const manifestPath = "sources/source-manifest.json";
 const repositoryOverridesPath = "sources/github-repository-overrides.json";
+const redactionsPath = "local-data/corpus-redactions.json";
 const outputPath = "local-data/generated/github-corpus-preview.json";
 
 const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
 const repositoryOverrides = await readOptionalJson(repositoryOverridesPath, {
 	repositories: {},
 });
+const redactions = await readPatterns(redactionsPath);
 const owner = manifest.github?.owner;
 
 if (!owner) {
@@ -42,13 +50,21 @@ if (!token) {
 	);
 }
 
-const repositories = await fetchAllPublicRepositories(owner, token);
+const repositories = (await fetchAllPublicRepositories(owner, token))
+	.map((repository) => {
+		const override = getRepositoryOverride(repository, repositoryOverrides);
+
+		return shouldIngestRepository(repository, override) ? applyRepositoryOverride(repository, override) : null;
+	})
+	.filter((repository) => repository !== null);
 const documents = [];
 const warnings = [];
 const repoReports = [];
 
 for (const repository of repositories) {
 	const repositoryOverride = getRepositoryOverride(repository, repositoryOverrides);
+	// Corrections quote the outdated text, so they stay out of the stored metadata.
+	const curation = repositoryOverride && { ...repositoryOverride, corrections: undefined };
 	let readme = null;
 	let treeEntries = [];
 	let selectedEntries = [];
@@ -82,11 +98,9 @@ for (const repository of repositories) {
 	}
 
 	try {
-		treeEntries = await fetchRepositoryTree(
-			owner,
-			repository.name,
-			repository.default_branch,
-			token,
+		treeEntries = redactTreeEntries(
+			await fetchRepositoryTree(owner, repository.name, repository.default_branch, token),
+			redactions,
 		);
 
 		selectedEntries = selectEvidenceTreeEntries(treeEntries).filter(
@@ -101,12 +115,18 @@ for (const repository of repositories) {
 	}
 
 	try {
-		commits = await fetchRecentCommits(owner, repository.name, undefined, token);
+		commits = redactCommits(
+			await fetchRecentCommits(owner, repository.name, undefined, token),
+			redactions,
+		);
 
 		for (const commit of commits.slice(0, 10)) {
 			try {
 				commitDetails.push(
-					await fetchCommitDetails(owner, repository.name, commit.sha, token),
+					...redactCommits(
+						[await fetchCommitDetails(owner, repository.name, commit.sha, token)],
+						redactions,
+					),
 				);
 			} catch (error) {
 				warnings.push({
@@ -142,7 +162,7 @@ for (const repository of repositories) {
 				language: repository.language,
 				default_branch: repository.default_branch,
 				low_signal: isLowSignalRepository(repository, repositoryOverride),
-				curation: repositoryOverride,
+				curation,
 				contributor_count: contributors.length,
 			},
 		}),
@@ -170,7 +190,7 @@ for (const repository of repositories) {
 				language: repository.language,
 				default_branch: repository.default_branch,
 				low_signal: isLowSignalRepository(repository, repositoryOverride),
-				curation: repositoryOverride,
+				curation,
 				selected_file_count: selectedEntries.length,
 				commit_count: commits.length,
 				commit_detail_count: commitDetails.length,
@@ -186,7 +206,7 @@ for (const repository of repositories) {
 				sourceKey: `github:${repository.full_name}:${readme.path}`,
 				publicUrl: readme.publicUrl,
 				title: `${repository.full_name} ${readme.path}`,
-				content: readme.content,
+				content: applyCorrections(readme.content, repositoryOverride),
 				repository,
 				filePath: readme.path,
 				metadata: {
@@ -194,7 +214,7 @@ for (const repository of repositories) {
 					archived: repository.archived,
 					default_branch: repository.default_branch,
 					low_signal: isLowSignalRepository(repository, repositoryOverride),
-				curation: repositoryOverride,
+				curation,
 				},
 			}),
 		);
@@ -202,7 +222,10 @@ for (const repository of repositories) {
 
 	for (const entry of selectedEntries) {
 		try {
-			const content = await fetchRawTextFile(repository, entry.path);
+			const content = applyCorrections(
+				await fetchRawTextFile(repository, entry.path),
+				repositoryOverride,
+			);
 
 			if (!content.trim()) {
 				continue;
@@ -222,7 +245,7 @@ for (const repository of repositories) {
 						archived: repository.archived,
 						default_branch: repository.default_branch,
 						low_signal: isLowSignalRepository(repository, repositoryOverride),
-				curation: repositoryOverride,
+				curation,
 						size_bytes: entry.size ?? null,
 						path_priority: entry.path,
 					},
@@ -251,7 +274,7 @@ for (const repository of repositories) {
 					archived: repository.archived,
 					default_branch: repository.default_branch,
 					low_signal: isLowSignalRepository(repository, repositoryOverride),
-				curation: repositoryOverride,
+				curation,
 					commit_count: commits.length,
 					commit_detail_count: commitDetails.length,
 				},
