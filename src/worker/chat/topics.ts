@@ -230,8 +230,8 @@ export const TOPICS: Topic[] = [
 		id: "open-source",
 		label: "open source",
 		kind: "achievement",
-		aliases: ["open source", "open-source", "sherpa-onnx", "localdive", "sysknife", "mandi-rows", "pull request", "pull requests", "contribution", "contributions"],
-		summary: "Merged fixes and features into sherpa-onnx, localdive, sysknife, DeskDive and mandi-rows.",
+		aliases: ["open source", "open-source", "sherpa-onnx", "localdive", "sysknife", "deskdive", "streamcore", "pull request", "pull requests", "contribution", "contributions"],
+		summary: "Merged fixes and features into sherpa-onnx, DeskDive, streamcore-server, localdive and sysknife.",
 		question: "What have you contributed to open source?",
 	},
 	{

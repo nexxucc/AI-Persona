@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { getGeminiApiKeys } from "./ai/geminiKeys";
 import { getGroqApiKeys } from "./ai/groq";
 import { getAvailability, bookCalendarEvent } from "./calendar/googleCalendar";
@@ -100,6 +101,9 @@ app.post("/api/vapi/tools", async (c) => {
 
 	return c.json(response);
 });
+
+// The portfolio site has its own chat page, which calls this API from the browser.
+app.use("/api/chat", cors({ origin: "https://vansh.runs-on.dev", allowMethods: ["POST"] }));
 
 app.post("/api/chat", async (c) => {
 	const body = await c.req

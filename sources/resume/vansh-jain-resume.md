@@ -94,18 +94,19 @@
 
 ### Open Source Contributions
 
-* sherpa-onnx (speech toolkit, 16k+ stars): fixed unreleased code that could crash when voice detection was started from Rust, by adding the missing config fields and a test. Merged: https://github.com/k2-fsa/sherpa-onnx/pull/4592
-* localdive (desktop assistant): added browser control in Python through Playwright MCP, with approval for risky clicks. Merged: https://github.com/EschatiaLabs/localdive/pull/341
-* sysknife: JSON output. Merged: https://github.com/lacs-project/sysknife/pull/966
-* DeskDive: crash fix. Merged: https://github.com/lymvista/DeskDive/pull/298
-* mandi-rows: market-state validator with 57 mappings. Merged.
+Seven merged pull requests in total, across five projects:
+
+* sherpa-onnx (speech toolkit, 16k+ stars): fixed unreleased code that could crash when voice detection was started from Rust, by adding missing config fields and a test (https://github.com/k2-fsa/sherpa-onnx/pull/4592).
+* DeskDive (6k+ stars): kept sessions running when stderr is closed, which used to crash them (https://github.com/lymvista/DeskDive/pull/298).
+* streamcore-server: load test in Go for how many concurrent voice calls a server holds (https://github.com/streamcoreai/streamcore-server/pull/107).
+* localdive (desktop assistant), two: browser control through Playwright MCP, with approval for risky clicks (https://github.com/EschatiaLabs/localdive/pull/341), and a log of decision probabilities to correct the model's confidence (https://github.com/EschatiaLabs/localdive/pull/343).
+* sysknife, two: a timeout that works while waiting for input (https://github.com/lacs-project/sysknife/pull/968), and JSON output for the history command (https://github.com/lacs-project/sysknife/pull/966).
 
 ### Awards and Clubs
 
 * Winner, Paytm Ideathon 2026: found where people get stuck in UPI apps and built working prototypes (https://upi-pulse-and-planner.lovable.app).
 * Third prize, Scribble Pad Hackathon: built a JavaScript Othello game with a playable computer opponent (https://othello.vansh.runs-on.dev).
 * Tech Member, GDG VIT Chennai, 2023-2025.
-* Member, Projects Department, Robotics Club, 2024-2026.
 
 ## Certifications
 

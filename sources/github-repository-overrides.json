@@ -296,12 +296,6 @@
       "canonical_repository": null,
       "notes": ""
     },
-    "mandi-rows": {
-      "status": "duplicate",
-      "priority": "low",
-      "canonical_repository": "agam1000/mandi-rows",
-      "notes": "Fork of agam1000/mandi-rows, not an original project."
-    },
     "langchain": {
       "status": "exclude_from_general_answers",
       "priority": "exclude_from_general_answers",

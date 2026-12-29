@@ -5,6 +5,8 @@
 export const FACT_RULES = [
 	"Check these before answering:",
 	"- Do not estimate or work out figures, speeds or timings that the evidence does not state.",
+	"- If the question asks how something was tested, checked or built and the evidence does not say, state in one sentence that the evidence does not describe it, then give only what it does state. Never fill the gap with a typical method. Running a system on many inputs is use, not a test of it, and a tool in a skills list is not proof it was used on a given project.",
+	"- Give each tool or model only the role the evidence gives it.",
 	"- A certification is an exam, not experience. If a tool appears in the evidence only inside a certification name, the whole answer is that the certification is held and that the evidence shows no project work with that tool. Never call a certification hands-on experience.",
 	"- When a result was measured on synthetic, simulated or automatically labelled data, say so.",
 ].join("\n");
