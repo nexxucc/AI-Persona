@@ -123,6 +123,18 @@ npm run build && npx wrangler deploy                    # deploy prod worker
 
 Deployed workers store secrets via `wrangler secret put` / `wrangler secret bulk` (not `.dev.vars`). The Vapi assistant configuration (voice, prompt, tool schemas, email-confirmation rules) is version-controlled in [`vapi/assistant.md`](vapi/assistant.md).
 
+## Daily updates
+
+A daily GitHub Actions run gathers public repository data and keeps it as an artifact. It holds no keys and publishes nothing. A timer on the owner's computer compares that data, the resume and any notes with the live site, then lists the differences for review.
+
+```bash
+node scripts/sync/gather.mjs    # compare with the live site, read-only
+node scripts/sync/review.mjs    # open the review page; Publish sends only what is ticked
+node scripts/sync/publish.mjs --undo local-data/sync/undo-<time>.sql
+```
+
+Each publish saves an undo file and runs the answer check before and after. If the answers get worse, it undoes itself.
+
 ## Cost breakdown
 
 Measured token usage; Gemini priced at paid `gemini-2.5-flash` rates ($0.30 / 1M input, $2.50 / 1M output) for reference — the live deploy currently runs on the free tier with multi-key rotation, so marginal cost is effectively **$0**.

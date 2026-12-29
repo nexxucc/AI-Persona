@@ -1,9 +1,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
+	createChunkInsert,
+	createDocumentInsert,
 	createIsoTimestamp,
 	createRunId,
-	sqlJson,
 	sqlNumber,
 	sqlString,
 } from "./lib/sql.mjs";
@@ -120,76 +121,4 @@ function assertUnique(values, label) {
 
 		seen.add(value);
 	}
-}
-
-function createDocumentInsert(document, ingestionRunId, timestamp) {
-	return [
-		"INSERT INTO source_documents (",
-		"\tid,",
-		"\tsource_type,",
-		"\tsource_key,",
-		"\trepository_owner,",
-		"\trepository_name,",
-		"\tfile_path,",
-		"\tcommit_sha,",
-		"\tpublic_url,",
-		"\ttitle,",
-		"\tcontent,",
-		"\tcontent_hash,",
-		"\tmetadata_json,",
-		"\tlast_ingestion_run_id,",
-		"\tindexed_at",
-		") VALUES (",
-		`\t${sqlString(document.id)},`,
-		`\t${sqlString(document.source_type)},`,
-		`\t${sqlString(document.source_key)},`,
-		`\t${sqlString(document.repository_owner ?? null)},`,
-		`\t${sqlString(document.repository_name ?? null)},`,
-		`\t${sqlString(document.file_path ?? null)},`,
-		`\t${sqlString(document.commit_sha ?? null)},`,
-		`\t${sqlString(document.public_url)},`,
-		`\t${sqlString(document.title)},`,
-		`\t${sqlString(document.content)},`,
-		`\t${sqlString(document.content_hash)},`,
-		`\t${sqlJson(document.metadata)},`,
-		`\t${sqlString(ingestionRunId)},`,
-		`\t${sqlString(timestamp)}`,
-		");",
-		"",
-	].join("\n");
-}
-
-function createChunkInsert(chunk) {
-	return [
-		"INSERT INTO source_chunks (",
-		"\tid,",
-		"\tdocument_id,",
-		"\tchunk_index,",
-		"\tcontent,",
-		"\ttitle,",
-		"\tsource_type,",
-		"\trepository_name,",
-		"\tfile_path,",
-		"\tcommit_sha,",
-		"\tpublic_url,",
-		"\tcontent_hash,",
-		"\tvector_id,",
-		"\tmetadata_json",
-		") VALUES (",
-		`\t${sqlString(chunk.id)},`,
-		`\t${sqlString(chunk.document_id)},`,
-		`\t${sqlNumber(chunk.chunk_index)},`,
-		`\t${sqlString(chunk.content)},`,
-		`\t${sqlString(chunk.title)},`,
-		`\t${sqlString(chunk.source_type)},`,
-		`\t${sqlString(chunk.repository_name ?? null)},`,
-		`\t${sqlString(chunk.file_path ?? null)},`,
-		`\t${sqlString(chunk.commit_sha ?? null)},`,
-		`\t${sqlString(chunk.public_url)},`,
-		`\t${sqlString(chunk.content_hash)},`,
-		`\t${sqlString(chunk.vector_id)},`,
-		`\t${sqlJson(chunk.metadata)}`,
-		");",
-		"",
-	].join("\n");
 }

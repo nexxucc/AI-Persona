@@ -44,6 +44,7 @@
     "preview": "npm run build && vite preview",
     "check:content": "node scripts/validate-content-standards.mjs",
     "test:ingestion": "node --test scripts/ingest/lib/*.test.mjs",
+    "test:sync": "node --test scripts/sync/*.test.mjs",
     "test:chat": "node --test src/worker/chat/*.test.mjs",
     "test:retrieval": "node --test src/worker/retrieval/*.test.mjs",
     "ingest:resume:preview": "node scripts/ingest/prepare-resume-corpus.mjs",

@@ -6,6 +6,7 @@
 // Usage:
 //   BASE_URL="https://ai-persona.vanshjain05.workers.dev" \
 //   node scripts/eval/run-chat-eval.mjs
+import { dirname } from "node:path";
 import { goldenSet } from "./golden-set.mjs";
 
 const baseUrl = (process.env.BASE_URL || "https://ai-persona.vanshjain05.workers.dev").replace(/\/$/, "");
@@ -130,9 +131,10 @@ console.log("\n=== SUMMARY ===");
 console.log(JSON.stringify(summary, null, 2));
 
 const fs = await import("node:fs/promises");
-await fs.mkdir("eval-results", { recursive: true });
+const outputPath = process.env.EVAL_OUTPUT || "eval-results/chat-eval.json";
+await fs.mkdir(dirname(outputPath), { recursive: true });
 await fs.writeFile(
-	"eval-results/chat-eval.json",
+	outputPath,
 	JSON.stringify({ summary, results }, null, 2),
 );
-console.log("\nWrote eval-results/chat-eval.json");
+console.log(`\nWrote ${outputPath}`);

@@ -244,7 +244,10 @@ test("createSourceDocument produces stable document identity", () => {
 test("forks are ingested only when curated", () => {
 	assert.equal(shouldIngestRepository({ name: "Tacit", fork: false }), true);
 	assert.equal(shouldIngestRepository({ name: "goose", fork: true }), false);
-	assert.equal(shouldIngestRepository({ name: "mandi-rows", fork: true }, { status: "duplicate" }), true);
+	assert.equal(shouldIngestRepository({ name: "mandi-rows", fork: true }, { status: "canonical" }), true);
+	assert.equal(shouldIngestRepository({ name: "mandi-rows", fork: true }, { status: "duplicate" }), false);
+	assert.equal(shouldIngestRepository({ name: "empty", fork: false, size: 0 }), false);
+	assert.equal(shouldIngestRepository({ name: "project-1", fork: false }, { status: "low_signal" }), false);
 });
 
 test("a curated description replaces the GitHub description", () => {

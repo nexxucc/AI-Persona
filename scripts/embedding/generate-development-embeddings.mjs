@@ -8,6 +8,7 @@ import {
 	EMBEDDING_MODEL,
 	EMBEDDING_REQUEST_DELAY_MS,
 } from "./config.mjs";
+import { buildEmbeddingText } from "./text.mjs";
 
 const inputPath = "local-data/generated/development-chunks.json";
 const outputPath = "local-data/generated/development-embeddings.json";
@@ -189,19 +190,6 @@ async function writeEmbeddingFile(vectorsToWrite) {
 		)}\n`,
 		"utf8",
 	);
-}
-
-function buildEmbeddingText(chunk) {
-	const fields = [
-		`Title: ${chunk.title}`,
-		chunk.source_type ? `Source type: ${chunk.source_type}` : null,
-		chunk.repository_name ? `Repository: ${chunk.repository_name}` : null,
-		chunk.file_path ? `File path: ${chunk.file_path}` : null,
-		"",
-		chunk.content,
-	];
-
-	return fields.filter((value) => value !== null).join("\n");
 }
 
 function getRetryDelayMs(error) {

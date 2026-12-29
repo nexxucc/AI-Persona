@@ -591,8 +591,11 @@ export function getRepositoryOverride(repository, overrides = {}) {
 }
 
 // Forks hold other people's work, so they are indexed only when curated.
+// Empty and low-signal repositories would only crowd out the real projects.
 export function shouldIngestRepository(repository, override = null) {
-	return !repository.fork || override !== null;
+	return (!repository.fork || override !== null) &&
+		repository.size !== 0 &&
+		!isLowSignalRepository(repository, override);
 }
 
 // A curated description or topic list replaces the one on GitHub, for corrections.

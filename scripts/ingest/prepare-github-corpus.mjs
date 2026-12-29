@@ -61,7 +61,7 @@ const documents = [];
 const warnings = [];
 const repoReports = [];
 
-for (const repository of repositories) {
+async function collectRepository(repository) {
 	const repositoryOverride = getRepositoryOverride(repository, repositoryOverrides);
 	// Corrections quote the outdated text, so they stay out of the stored metadata.
 	const curation = repositoryOverride && { ...repositoryOverride, corrections: undefined };
@@ -302,6 +302,15 @@ for (const repository of repositories) {
 		has_readme: Boolean(readme?.content?.trim()),
 	});
 }
+
+const queue = [...repositories];
+await Promise.all(
+	Array.from({ length: 4 }, async () => {
+		while (queue.length > 0) await collectRepository(queue.shift());
+	}),
+);
+documents.sort((a, b) => a.source_key.localeCompare(b.source_key));
+repoReports.sort((a, b) => a.name.localeCompare(b.name));
 
 const chunks = documents.flatMap((document) => createChunksForDocument(document));
 

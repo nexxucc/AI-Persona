@@ -1,0 +1,30 @@
+# Gathers public GitHub data once a day. It holds no keys and publishes nothing:
+# the result waits as an artifact until it is reviewed.
+name: Collect public data
+
+on:
+  schedule:
+    - cron: "30 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/ingest/prepare-github-corpus.mjs
+        env:
+          GITHUB_SOURCE_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-data
+          path: local-data/generated/github-corpus-preview.json
+          include-hidden-files: false
+          retention-days: 5
