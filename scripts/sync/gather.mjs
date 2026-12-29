@@ -22,6 +22,7 @@ export const notesDirectory = "local-data/notes";
 export const pendingPath = `${syncDirectory}/pending.json`;
 export const leftOutPath = `${syncDirectory}/left-out.json`;
 export const resumeTextPath = `${syncDirectory}/resume-pdf.txt`;
+const notifiedPath = `${syncDirectory}/notified.json`;
 const resumePdf =
 	process.env.RESUME_PDF || join(homedir(), "Downloads/Vansh_Jain_Resume_Standard/Vansh_Jain_Resume.pdf");
 
@@ -162,12 +163,16 @@ if (process.argv[1]?.endsWith("gather.mjs")) {
 		const pdfChanged = pdf.before !== null && pdf.before !== pdf.after;
 		const mine = items.filter((item) => item.private).length;
 		console.log(`${items.length} updates to review, ${mine} from this laptop. Public data came from ${collectedOn}.`);
-		if ((items.length > 0 || pdfChanged) && process.argv.includes("--notify")) {
+		// The same waiting updates are announced once, not every day.
+		const waiting = sha256(JSON.stringify([items.map((item) => item.fingerprint), pdfChanged && pdf.after]));
+		const isNew = waiting !== (await readJson(notifiedPath, null));
+		if ((items.length > 0 || pdfChanged) && isNew && process.argv.includes("--notify")) {
+			await writeFile(notifiedPath, JSON.stringify(waiting));
 			const { stdout } = await run("notify-send", [
-				"--app-name=AI Persona", "--expire-time=600000", "--action=review=Review",
+				"--app-name=AI Persona", "--expire-time=15000", "--action=review=Review",
 				"AI Persona has updates to review",
 				`${items.length} updates, ${mine} from this laptop.${pdfChanged ? " Your resume PDF changed." : ""} Nothing is sent until you approve it. Run persona-review any time.`,
-			], { timeout: 660000 }).catch(() => ({ stdout: "" }));
+			], { timeout: 30000 }).catch(() => ({ stdout: "" }));
 			if (stdout.trim() === "review") {
 				spawn("systemd-run", ["--user", "--collect", join(homedir(), ".local/bin/persona-review")], { stdio: "ignore", detached: true }).unref();
 			}
